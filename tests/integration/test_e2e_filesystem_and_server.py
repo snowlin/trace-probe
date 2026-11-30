@@ -27,6 +27,9 @@ class TestE2EFilesystemAndServer(unittest.TestCase):
             port=0,  # OS assigns free loopback port
             db_path=self.db_path,
             agy_roots=[self.root],
+            codex_roots=[],
+            workbuddy_roots=[],
+            codearts_dbs=[],
             poll_interval=0.0,
             initial_scan=True,
         )
