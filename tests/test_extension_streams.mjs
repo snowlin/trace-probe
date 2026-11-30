@@ -100,6 +100,14 @@ async function testRealLongStream30MBBackpressureCancel() {
 
 async function testEvidenceDrivenNoiseFilterAndSseParser() {
   // Telemetry & static assets rejected
+  for (const path of ["/backend-api/accounts/optimized/check", "/backend-api/aip/connectors/demo", "/backend-api/conversations/demo", "/backend-api/messaging/rooms/demo/messages"]) {
+    assert.equal(core.evaluateEvidence("https://chatgpt.com" + path, "application/json",
+      '{"history":[{"role":"assistant","content":"old reply"}]}').valid, false);
+  }
+  assert.equal(core.evaluateEvidence("https://chatgpt.com/backend-api/f/conversation", "text/event-stream",
+    'data: {"type":"metadata","conversation_id":"demo"}\n\n').valid, false);
+  assert.equal(core.evaluateEvidence("https://chatgpt.com/backend-api/f/conversation", "application/json",
+    '{"choices":[{"message":{"role":"assistant","content":"new reply"}}]}').extracted.assistant_output, "new reply");
   assert.equal(core.evaluateEvidence("https://chatgpt.com/assets/app.js", "application/javascript", "").valid, false);
   assert.equal(core.evaluateEvidence("https://chatgpt.com/ces/v1/t", "application/json", '{"ok":true}').valid, false);
 

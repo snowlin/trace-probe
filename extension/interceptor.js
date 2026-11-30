@@ -103,16 +103,7 @@
     }
 
     turnCounter += 1;
-    let extracted;
-    if (evCheck.kind === "yuanbao_sse") {
-      extracted = evCheck.extracted;
-    } else if (evCheck.kind === "gemini_batchexecute") {
-      extracted = core.extractGeminiContent(meta.rawText);
-    } else if (evCheck.kind === "sse") {
-      extracted = core.extractSseContent(meta.rawText);
-    } else {
-      extracted = { model: "", assistant_output: meta.rawText.slice(0, 65536), thinking: "", conversation_id: "" };
-    }
+    const extracted = evCheck.extracted;
 
     const sourceType = core.detectWebSource(meta.fullUrl, window.location.href);
     const sessionId = buildSessionId(sourceType, extracted.conversation_id);

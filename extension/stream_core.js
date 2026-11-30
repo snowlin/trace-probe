@@ -200,41 +200,39 @@
     if (isGeminiStreamUrl(urlStr) && text.includes("wrb.fr")) {
       const extracted = extractGeminiContent(text);
       if (extracted.assistant_output) {
-        return { valid: true, kind: "gemini_batchexecute", frames: 1 };
+        return { valid: true, kind: "gemini_batchexecute", extracted: extracted };
       }
       return { valid: false, reason: "gemini_non_generation_rpc" };
     }
 
     if (ct.includes("text/event-stream")) {
-      const lines = text.split(/\r?\n/);
-      let meaningfulDataFrames = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]" || payload === "{}" || payload === "ping" || payload === '"v1"') {
-          continue;
-        }
-        meaningfulDataFrames += 1;
+      const extracted = extractSseContent(text);
+      if (extracted.assistant_output || extracted.thinking) {
+        return { valid: true, kind: "sse", extracted: extracted };
       }
-      if (meaningfulDataFrames > 0) {
-        return { valid: true, kind: "sse", frames: meaningfulDataFrames };
-      }
-      return { valid: false, reason: "empty_or_heartbeat_sse" };
+      return { valid: false, reason: "sse_no_assistant_content" };
     }
 
     if (ct.includes("application/json")) {
       try {
         const obj = JSON.parse(text);
-        if (obj && typeof obj === "object") {
-          const s = JSON.stringify(obj);
-          if (/"(role|content|delta|choices|candidates)"\s*:/.test(s)) {
-            return { valid: true, kind: "json_dialog", frames: 1 };
-          }
+        const message = obj?.choices?.[0]?.message;
+        if (message?.role === "assistant" && typeof message.content === "string" && message.content.trim()) {
+          return {
+            valid: true,
+            kind: "json_dialog",
+            extracted: {
+              model: typeof obj.model === "string" ? obj.model : "",
+              assistant_output: message.content.slice(0, 65536),
+              thinking: "",
+              conversation_id: typeof obj.conversation_id === "string" ? obj.conversation_id : ""
+            }
+          };
         }
       } catch (_e) {
         return { valid: false, reason: "invalid_json" };
       }
+      return { valid: false, reason: "json_no_assistant_completion" };
     }
 
     return { valid: false, reason: "unsupported_content_type" };

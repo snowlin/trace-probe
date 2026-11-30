@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Trace-Probe Web Bypass Collector",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Low-interference, read-only SSE/fetch observability collector for ChatGPT, Claude, Gemini, and Yuanbao web chats -> localhost Trace-Probe.",
   "icons": {
     "16": "icons/icon16.png",
