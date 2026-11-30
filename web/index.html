@@ -27,6 +27,8 @@
   button.tab-active { background: #0369a1; border-color: #38bdf8; color: #f8fafc; }
   .stats-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 10px 18px; background: #0f172a; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
   .stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .stat-card.clickable { cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
+  .stat-card.clickable:hover { border-color: var(--accent); background: #162033; }
   .stat-label { font-size: 11px; color: var(--muted); }
   .stat-val { font-size: 16px; font-weight: 600; margin-top: 2px; }
   .stat-sub { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 18px; }
@@ -67,9 +69,14 @@
   /* Call Chain Waterfall Styles */
   .turn-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: #0f172a; }
   .turn-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .chain-strip { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; background: #090f1d; border: 1px solid #1e293b; border-radius: 6px; margin-bottom: 10px; }
+  .chain-panel { border: 1px solid #1e293b; border-radius: 6px; background: #090f1d; margin-bottom: 10px; overflow: hidden; }
+  .chain-panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 10px; background: #0d1526; border-bottom: 1px solid #1e293b; font-size: 11.5px; color: var(--muted); }
+  .chain-panel.collapsed .chain-panel-head { border-bottom: none; }
+  .chain-panel.collapsed .chain-strip { display: none; }
+  .chain-strip { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; background: #090f1d; max-height: 280px; overflow-y: auto; }
   .chain-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; border: 1px solid var(--border); background: #162033; color: var(--text); white-space: nowrap; }
   .chain-chip:hover { border-color: var(--accent); }
+  .chain-chip.active { box-shadow: 0 0 0 1.5px #38bdf8, 0 0 10px rgba(56,189,248,0.45); border-color: #38bdf8; }
   .chain-chip.c-user { border-color: rgba(34,197,94,0.5); color: #86efac; }
   .chain-chip.c-system { border-color: rgba(148,163,184,0.45); color: #cbd5e1; background: #131b2b; }
   .chain-chip.c-model { border-color: rgba(167,139,250,0.55); color: #ddd6fe; }
@@ -81,6 +88,14 @@
   .chain-group-children { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-left: 12px; margin-left: 8px; border-left: 2px solid rgba(167,139,250,0.35); }
   .chain-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin: 6px 0 10px 0; }
   .chain-legend .chain-chip { cursor: default; font-size: 10.5px; padding: 1px 7px; }
+
+  /* Floating Chain Comparison Window */
+  .float-win { position: fixed; right: 20px; top: 72px; width: 410px; height: 72vh; min-width: 280px; min-height: 220px; max-width: 92vw; max-height: 88vh; background: #0b1222; border: 1px solid #4c4380; border-radius: 10px; box-shadow: 0 16px 44px rgba(0,0,0,0.65); z-index: 45; display: none; flex-direction: column; resize: both; overflow: hidden; }
+  .float-win.open { display: flex; }
+  .float-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; background: #131b31; border-bottom: 1px solid #2e2a4a; cursor: move; user-select: none; }
+  .float-body { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; }
+  .float-body .chain-strip { max-height: none; overflow-y: visible; border: 1px solid #1e293b; border-radius: 6px; margin-bottom: 10px; }
+  .float-turn-label { font-size: 11.5px; font-weight: 600; color: #cbd5e1; margin: 4px 0 6px 0; }
 
   .mc-card { border: 1px solid #3b3563; border-radius: 8px; margin: 10px 0; background: #12182b; overflow: hidden; }
   .mc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(167,139,250,0.1); border-bottom: 1px solid #2e2a4a; }
@@ -176,11 +191,23 @@
   </div>
 </div>
 
+<div class="float-win" id="floating-chain-win">
+  <div class="float-head" id="floating-chain-head">
+    <div>
+      <strong>链路大纲对照</strong>
+      <span class="muted" style="font-size:11px;margin-left:6px;">可拖拽 · 点击节点定位详情</span>
+    </div>
+    <button class="sm" id="floating-chain-close">关闭</button>
+  </div>
+  <div class="float-body" id="floating-chain-body"></div>
+</div>
+
 <script>
 (function() {
   "use strict";
 
   let currentSessionId = null;
+  let currentTurnsCache = [];
   let modalState = { rawLine: "", available: false, mode: "formatted", copyText: "" };
 
   function el(tag, cls, text) {
@@ -447,12 +474,17 @@
           label: "扫描异常 / 失效证据",
           val: (m.scan_error_count || 0) + " 异常 / " + (m.stale_session_count || 0) + " 失效",
           customBadge: hasAlert ? ["b-stale", "需关注"] : null,
-          note: hasAlert ? "存在解析异常或源日志已变动" : "采集与源日志校验正常"
+          note: hasAlert ? "存在解析异常或源日志已变动 · 点击查看明细" : "采集与源日志校验正常 · 点击查看",
+          onClick: function() { openAlertsModal(data); }
         }
       ];
 
       cards.forEach(function(item) {
-        const box = el("div", "stat-card");
+        const box = el("div", "stat-card" + (item.onClick ? " clickable" : ""));
+        if (item.onClick) {
+          box.title = "点击查看明细";
+          box.addEventListener("click", item.onClick);
+        }
         box.appendChild(el("div", "stat-label", item.label));
         box.appendChild(el("div", "stat-val", item.val));
         const sub = el("div", "stat-sub");
@@ -722,10 +754,137 @@
     modalState.copyText = copySections.length ? copySections.join("\n\n") : JSON.stringify(parsed, null, 2);
   }
 
-  async function openSourceModal(spanId) {
+  async function jumpToSession(sessionId) {
+    document.getElementById("source-modal").classList.remove("open");
+    document.getElementById("filter-source").value = "";
+    document.getElementById("filter-model").value = "";
+    document.getElementById("filter-since").value = "";
+    currentSessionId = sessionId;
+    await loadSessions();
+    await loadSessionDetail(sessionId);
+    const activeItem = document.querySelector("#session-list .session-item.active");
+    if (activeItem) {
+      activeItem.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function openAlertsModal(overviewData) {
     const modal = document.getElementById("source-modal");
+    const titleEl = document.getElementById("modal-title");
+    const tabsWrap = document.getElementById("tab-formatted").parentElement;
+    const copyBtn = document.getElementById("modal-copy");
     const meta = document.getElementById("modal-meta");
     const content = document.getElementById("modal-content");
+    const m = (overviewData && overviewData.runtime_metrics) || {};
+    const errors = (overviewData && overviewData.recent_scan_errors) || [];
+    const staleSessions = (overviewData && overviewData.stale_sessions) || [];
+
+    titleEl.textContent = "扫描异常与失效证据明细";
+    tabsWrap.classList.add("hidden");
+    copyBtn.classList.add("hidden");
+    meta.textContent = "解析异常共 " + (m.scan_error_count || 0) + " 条（展示最近 " + errors.length + " 条） | 失效证据会话共 " + (m.stale_session_count || 0) + " 条";
+    clear(content);
+
+    if (errors.length === 0 && staleSessions.length === 0) {
+      content.appendChild(el("div", "muted", "当前采集与源日志校验均正常，无异常或失效记录。"));
+      modal.classList.add("open");
+      return;
+    }
+
+    if (errors.length > 0) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "解析异常记录 (" + errors.length + ")"));
+      errors.forEach(function(err) {
+        const row = el("div", "turn-box");
+        const head = el("div", "turn-head");
+        const left = el("div", "btn-group");
+        left.appendChild(el("span", "badge b-err", err.error_type || "parse_error"));
+        left.appendChild(el("span", "badge b-unavailable", err.adapter_type || "unknown"));
+        if (err.created_at) {
+          left.appendChild(el("span", "muted", fmtTime(err.created_at)));
+        }
+        head.appendChild(left);
+
+        const right = el("div", "btn-group");
+        if (err.session_id) {
+          const jumpBtn = el("button", "sm primary", "跳转到会话");
+          jumpBtn.addEventListener("click", function() {
+            jumpToSession(err.session_id);
+          });
+          right.appendChild(jumpBtn);
+        } else {
+          right.appendChild(el("span", "muted", "未关联到已入库会话"));
+        }
+        if (err.source_file) {
+          const copyPathBtn = el("button", "sm", "复制路径");
+          copyPathBtn.addEventListener("click", async function() {
+            try {
+              if (navigator.clipboard) {
+                await navigator.clipboard.writeText(err.source_file);
+                copyPathBtn.textContent = "已复制";
+                setTimeout(function() { copyPathBtn.textContent = "复制路径"; }, 1200);
+              }
+            } catch (_e) {}
+          });
+          right.appendChild(copyPathBtn);
+        }
+        head.appendChild(right);
+        row.appendChild(head);
+
+        row.appendChild(el("div", "arg-summary",
+          "文件: " + (err.source_file || "-") +
+          " | 行号: " + (err.line_number !== undefined ? err.line_number : "-") +
+          " | 偏移: " + (err.byte_offset !== undefined ? err.byte_offset : "-")
+        ));
+        if (err.session_title) {
+          row.appendChild(el("div", "muted", "关联会话: " + err.session_title));
+        }
+        row.appendChild(el("pre", "", err.message || "(无详细报错信息)"));
+        sec.appendChild(row);
+      });
+      content.appendChild(sec);
+    }
+
+    if (staleSessions.length > 0) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "失效证据会话（源日志已变动，" + staleSessions.length + "）"));
+      staleSessions.forEach(function(s) {
+        const row = el("div", "turn-box");
+        const head = el("div", "turn-head");
+        const left = el("div");
+        left.appendChild(el("strong", "", s.title || s.session_id));
+        left.appendChild(el("span", "badge b-stale", s.source_type || "unknown"));
+        if (s.updated_at) {
+          left.appendChild(el("span", "muted", fmtTime(s.updated_at)));
+        }
+        head.appendChild(left);
+        const jumpBtn = el("button", "sm primary", "跳转到会话");
+        jumpBtn.addEventListener("click", function() {
+          jumpToSession(s.session_id);
+        });
+        head.appendChild(jumpBtn);
+        row.appendChild(head);
+        if (s.source_file) {
+          row.appendChild(el("div", "arg-summary", "文件: " + s.source_file));
+        }
+        sec.appendChild(row);
+      });
+      content.appendChild(sec);
+    }
+
+    modal.classList.add("open");
+  }
+
+  async function openSourceModal(spanId) {
+    const modal = document.getElementById("source-modal");
+    const titleEl = document.getElementById("modal-title");
+    const tabsWrap = document.getElementById("tab-formatted").parentElement;
+    const copyBtn = document.getElementById("modal-copy");
+    const meta = document.getElementById("modal-meta");
+    const content = document.getElementById("modal-content");
+    titleEl.textContent = "原始日志溯源";
+    tabsWrap.classList.remove("hidden");
+    copyBtn.classList.remove("hidden");
     meta.textContent = "加载中...";
     clear(content);
     modalState = { rawLine: "", available: false, mode: "formatted", copyText: "" };
@@ -743,6 +902,10 @@
   }
 
   function locateSpan(spanId) {
+    document.querySelectorAll(".chain-chip.active").forEach(function(c) { c.classList.remove("active"); });
+    document.querySelectorAll('.chain-chip[data-chip-span-id="' + CSS.escape(spanId) + '"]').forEach(function(c) {
+      c.classList.add("active");
+    });
     const target = document.querySelector('[data-span-id="' + CSS.escape(spanId) + '"]');
     if (!target) return;
     // Auto-expand collapsible body inside target if present
@@ -928,29 +1091,8 @@
     return row;
   }
 
-  function renderTurnCallChain(turn, fields, callCounter) {
-    const tBox = el("div", "turn-box");
-    const tHead = el("div", "turn-head");
-    tHead.appendChild(el("strong", "",
-      "Turn " + turn.turn_index +
-      " · 模型调用: " + turn.model_call_count +
-      " 次 · 本轮累计输入: " + fmtMetric(turn.input_tokens, fields.input_tokens) +
-      " · 本轮峰值上下文: " + fmtMetric(turn.peak_context_tokens, fields.input_tokens)
-    ));
-    if (Array.isArray(turn.skills) && turn.skills.length > 0) {
-      const skWrap = el("span", "btn-group");
-      turn.skills.forEach(function(sk) {
-        const isSub = sk.indexOf(":") !== -1;
-        const badge = el("span", isSub ? "badge b-skill-sub" : "badge b-skill", isSub ? sk : ("Skill: " + sk));
-        if (isSub) badge.title = "Skill 子模块: " + sk;
-        skWrap.appendChild(badge);
-      });
-      tHead.appendChild(skWrap);
-    }
-    tBox.appendChild(tHead);
-
+  function groupTurnSpans(turn) {
     const spans = turn.spans || [];
-    // Build tool_result pairing map (parent_span_id -> tool_result spans)
     const resultsByToolCallId = {};
     const pairedResultIds = {};
     spans.forEach(function(sp) {
@@ -961,17 +1103,13 @@
       }
     });
 
-    // Build ordered call chain groups: top-level user/orphan spans + grouped model_call cards
     const callGroups = {};
-    const callOrder = [];
     const topNodes = [];
-
     spans.forEach(function(sp) {
-      if (pairedResultIds[sp.span_id]) return; // rendered directly under its paired tool_call
+      if (pairedResultIds[sp.span_id]) return;
       if (sp.call_id) {
         if (!callGroups[sp.call_id]) {
           callGroups[sp.call_id] = { call_id: sp.call_id, model_call: null, children: [] };
-          callOrder.push(callGroups[sp.call_id]);
           topNodes.push({ type: "call_group", group: callGroups[sp.call_id] });
         }
         if (sp.kind === "model_call") {
@@ -983,8 +1121,10 @@
         topNodes.push({ type: "single", span: sp });
       }
     });
+    return { resultsByToolCallId: resultsByToolCallId, topNodes: topNodes };
+  }
 
-    // 1. Mini Call Chain Overview Tree (Containment Layout)
+  function buildChainStripElement(topNodes, resultsByToolCallId, callCounter) {
     const strip = el("div", "chain-strip");
     let singleRow = null;
 
@@ -1011,6 +1151,7 @@
           (sp.kind === "user" ? "User" : (sp.name || sp.kind)) + " (" + fmtBytes(sp.byte_size) + ")"
         );
         chip.title = chipTitle;
+        chip.setAttribute("data-chip-span-id", sp.span_id);
         chip.addEventListener("click", function() { locateSpan(sp.span_id); });
         singleRow.appendChild(chip);
       } else {
@@ -1030,6 +1171,7 @@
             "Call #" + g.seq + " (" + fmtShortTokens(p.input_tokens) + ratioStr + ")"
           );
           mcChip.title = "第 " + g.seq + " 次模型调用，下方缩进项为本次调用直接产出的工具或回复";
+          mcChip.setAttribute("data-chip-span-id", mc.span_id);
           mcChip.addEventListener("click", function() { locateSpan(mc.span_id); });
           headEl.appendChild(mcChip);
           grpEl.appendChild(headEl);
@@ -1046,11 +1188,13 @@
               (ch.name || "tool") + skTag + (resList.length ? (" → " + fmtBytes(resBytes)) : "")
             );
             tcChip.title = "Call #" + g.seq + " 发起的工具调用" + (resList.length ? "（含返回字节数）" : "");
+            tcChip.setAttribute("data-chip-span-id", ch.span_id);
             tcChip.addEventListener("click", function() { locateSpan(ch.span_id); });
             childChips.push(tcChip);
           } else if (ch.kind === "assistant") {
             const aChip = el("span", "chain-chip c-assistant", "Assistant (" + fmtBytes(ch.byte_size) + ")");
             aChip.title = "Call #" + g.seq + " 输出的模型文本回复";
+            aChip.setAttribute("data-chip-span-id", ch.span_id);
             aChip.addEventListener("click", function() { locateSpan(ch.span_id); });
             childChips.push(aChip);
           }
@@ -1063,7 +1207,76 @@
         strip.appendChild(grpEl);
       }
     });
-    tBox.appendChild(strip);
+    return strip;
+  }
+
+  function openFloatingChain(focusTurnIndex) {
+    const win = document.getElementById("floating-chain-win");
+    const body = document.getElementById("floating-chain-body");
+    clear(body);
+    if (!currentTurnsCache || currentTurnsCache.length === 0) {
+      body.appendChild(el("div", "muted", "当前会话暂无调用链数据。"));
+      win.classList.add("open");
+      return;
+    }
+    const counter = { seq: 0 };
+    let focusEl = null;
+    currentTurnsCache.forEach(function(turn) {
+      const lbl = el("div", "float-turn-label", "Turn " + turn.turn_index + " · 模型调用 " + turn.model_call_count + " 次");
+      if (focusTurnIndex && turn.turn_index === focusTurnIndex) focusEl = lbl;
+      body.appendChild(lbl);
+      const grouped = groupTurnSpans(turn);
+      body.appendChild(buildChainStripElement(grouped.topNodes, grouped.resultsByToolCallId, counter));
+    });
+    win.classList.add("open");
+    if (focusEl) focusEl.scrollIntoView({ block: "start" });
+  }
+
+  function renderTurnCallChain(turn, fields, callCounter) {
+    const tBox = el("div", "turn-box");
+    const tHead = el("div", "turn-head");
+    tHead.appendChild(el("strong", "",
+      "Turn " + turn.turn_index +
+      " · 模型调用: " + turn.model_call_count +
+      " 次 · 本轮累计输入: " + fmtMetric(turn.input_tokens, fields.input_tokens) +
+      " · 本轮峰值上下文: " + fmtMetric(turn.peak_context_tokens, fields.input_tokens)
+    ));
+    if (Array.isArray(turn.skills) && turn.skills.length > 0) {
+      const skWrap = el("span", "btn-group");
+      turn.skills.forEach(function(sk) {
+        const isSub = sk.indexOf(":") !== -1;
+        const badge = el("span", isSub ? "badge b-skill-sub" : "badge b-skill", isSub ? sk : ("Skill: " + sk));
+        if (isSub) badge.title = "Skill 子模块: " + sk;
+        skWrap.appendChild(badge);
+      });
+      tHead.appendChild(skWrap);
+    }
+    tBox.appendChild(tHead);
+
+    const grouped = groupTurnSpans(turn);
+    const resultsByToolCallId = grouped.resultsByToolCallId;
+    const topNodes = grouped.topNodes;
+
+    // 1. Collapsible Inline Call Chain Outline
+    const autoCollapsed = (turn.model_call_count || 0) > 6;
+    const panel = el("div", "chain-panel" + (autoCollapsed ? " collapsed" : ""));
+    const pHead = el("div", "chain-panel-head");
+    pHead.appendChild(el("span", "", "链路大纲（" + (turn.model_call_count || 0) + " 次调用" + (autoCollapsed ? " · 调用较多已默认收起" : "") + "）"));
+    const pBtns = el("div", "btn-group");
+    const bChainToggle = el("button", "sm", autoCollapsed ? "展开大纲" : "收起大纲");
+    bChainToggle.addEventListener("click", function() {
+      const isCol = panel.classList.toggle("collapsed");
+      bChainToggle.textContent = isCol ? "展开大纲" : "收起大纲";
+    });
+    const bFloat = el("button", "sm", "悬浮对照窗");
+    bFloat.title = "打开可拖拽悬浮对照窗，边看大纲边对照下方详情";
+    bFloat.addEventListener("click", function() { openFloatingChain(turn.turn_index); });
+    pBtns.appendChild(bChainToggle);
+    pBtns.appendChild(bFloat);
+    pHead.appendChild(pBtns);
+    panel.appendChild(pHead);
+    panel.appendChild(buildChainStripElement(topNodes, resultsByToolCallId, callCounter));
+    tBox.appendChild(panel);
 
     // 2. Render Structured Tree Nodes
     topNodes.forEach(function(node) {
@@ -1374,10 +1587,14 @@
       const wfTop = el("div", "span-head");
       wfTop.appendChild(el("h3", "", "F3.2 链路调用链（按 Turn · Model Call · Tool 入参/出参树状展示）"));
       const wfBtns = el("div", "btn-group");
+      const bFloatTop = el("button", "sm", "悬浮对照窗");
+      bFloatTop.title = "打开可拖拽悬浮对照窗，边滚动详情边对照调用链";
+      bFloatTop.addEventListener("click", function() { openFloatingChain(); });
       const bExpAll = el("button", "sm", "全部展开");
       bExpAll.addEventListener("click", function() { setAllCollapsible(true); });
       const bColAll = el("button", "sm", "全部折叠");
       bColAll.addEventListener("click", function() { setAllCollapsible(false); });
+      wfBtns.appendChild(bFloatTop);
       wfBtns.appendChild(bExpAll);
       wfBtns.appendChild(bColAll);
       wfTop.appendChild(wfBtns);
@@ -1392,11 +1609,15 @@
       legend.appendChild(el("span", "", "从上到下为执行时序，框内缩进项为该次模型调用直接产出的工具与回复"));
       wfCard.appendChild(legend);
 
+      currentTurnsCache = turns;
       const callCounter = { seq: 0 };
       turns.forEach(function(turn) {
         wfCard.appendChild(renderTurnCallChain(turn, fields, callCounter));
       });
       pane.appendChild(wfCard);
+      if (document.getElementById("floating-chain-win").classList.contains("open")) {
+        openFloatingChain();
+      }
     } catch (e) {
       clear(pane);
       pane.appendChild(el("div", "alert danger", "会话详情加载失败: " + e.message));
@@ -1477,6 +1698,35 @@
   document.getElementById("modal-close").addEventListener("click", function() {
     document.getElementById("source-modal").classList.remove("open");
   });
+  document.getElementById("floating-chain-close").addEventListener("click", function() {
+    document.getElementById("floating-chain-win").classList.remove("open");
+  });
+  (function initFloatingDrag() {
+    const win = document.getElementById("floating-chain-win");
+    const head = document.getElementById("floating-chain-head");
+    let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+    head.addEventListener("mousedown", function(e) {
+      if (e.target && e.target.tagName === "BUTTON") return;
+      dragging = true;
+      const rect = win.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      win.style.right = "auto";
+      win.style.left = origLeft + "px";
+      win.style.top = origTop + "px";
+      e.preventDefault();
+    });
+    document.addEventListener("mousemove", function(e) {
+      if (!dragging) return;
+      const nextLeft = Math.max(0, Math.min(window.innerWidth - 100, origLeft + (e.clientX - startX)));
+      const nextTop = Math.max(0, Math.min(window.innerHeight - 48, origTop + (e.clientY - startY)));
+      win.style.left = nextLeft + "px";
+      win.style.top = nextTop + "px";
+    });
+    document.addEventListener("mouseup", function() { dragging = false; });
+  })();
   document.getElementById("source-modal").addEventListener("click", function(e) {
     if (e.target === this) this.classList.remove("open");
   });
