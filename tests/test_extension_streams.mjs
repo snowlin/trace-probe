@@ -199,15 +199,15 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
   console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
 }
 
-async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false, lateBridge = false, yuanbao = false } = {}) {
+async function captureFrame({ opaque = false, lateBridge = false, yuanbao = false, gemini = false } = {}) {
   const fs = require("node:fs");
   const vm = require("node:vm");
   const path = require("node:path");
 
   const listeners = [];
   const sentMessages = [];
-  const origin = yuanbao ? "https://yuanbao.tencent.com" : "https://chatgpt.com";
-  const requestPath = yuanbao ? "/api/chat/yb-123" : "/backend-api/f/conversation";
+  const origin = gemini ? "https://gemini.google.com" : yuanbao ? "https://yuanbao.tencent.com" : "https://chatgpt.com";
+  const requestPath = gemini ? "/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate" : yuanbao ? "/api/chat/yb-123" : "/backend-api/f/conversation";
   const sseBody = yuanbao ? [
     'data: {"type":"text","msg":"Captured via Request object"}',
     'data: [DONE]'
@@ -216,6 +216,23 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
     'data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"Captured via Request object"}]}',
     'data: [DONE]'
   ].join("\n");
+
+  const geminiAnswer = "最终答复";
+  const geminiFrames = ["一份较长的临时回复", geminiAnswer].map((answer) => {
+    const inner = [null, ["c_gem12345"], null, null, [["rc_1", [answer]]]];
+    const frame = JSON.stringify([["wrb.fr", null, JSON.stringify(inner)]]);
+    return encoder.encode(frame).length + "\n" + frame;
+  });
+  class FixtureXhr extends EventTarget {
+    responseType = "";
+    open() {}
+    send() {
+      this.responseText = ")]}'\n\n" + geminiFrames.join("\n");
+      this.dispatchEvent(new Event("progress"));
+      this.dispatchEvent(new Event("loadend"));
+    }
+    getResponseHeader() { return "text/plain"; }
+  }
 
   const windowObj = {
     location: { href: origin + "/chat", origin, pathname: "/chat" },
@@ -252,6 +269,7 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
     window: windowObj,
     globalThis: windowObj,
     document: windowObj.document,
+    XMLHttpRequest: FixtureXhr,
     Request,
     Response,
     Headers,
@@ -294,14 +312,19 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
   }
   injectBridge(); // Static injection and recovery must share one listener.
 
-  const req = new Request(origin + requestPath, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(yuanbao ? { displayPrompt: "Prompt inside Request" } : { prompt: "Prompt inside Request" })
-  });
-  const resp = await windowObj.fetch(req);
-  const pageText = await resp.text();
-  assert.equal(pageText, sseBody);
+  if (gemini) {
+    const xhr = new FixtureXhr();
+    xhr.open("POST", requestPath);
+    xhr.send(new URLSearchParams({ "f.req": JSON.stringify([null, JSON.stringify([["Prompt inside Request"]])]) }));
+  } else {
+    const req = new Request(origin + requestPath, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(yuanbao ? { displayPrompt: "Prompt inside Request" } : { prompt: "Prompt inside Request" })
+    });
+    const resp = await windowObj.fetch(req);
+    assert.equal(await resp.text(), sseBody);
+  }
 
   await new Promise((r) => setTimeout(r, 40));
 
@@ -313,12 +336,12 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
   const traceMsg = sentMessages.find((m) => m.type === "tp_trace_event");
   assert.ok(traceMsg, "Expected tp_trace_event message");
   assert.equal(sentMessages.filter((m) => m.type === "tp_trace_event").length, 1);
-  assert.equal(traceMsg.event.source_type, yuanbao ? "web_yuanbao" : "web_chatgpt");
+  assert.equal(traceMsg.event.source_type, gemini ? "web_gemini" : yuanbao ? "web_yuanbao" : "web_chatgpt");
   assert.equal(traceMsg.event.user_input, "Prompt inside Request");
-  assert.equal(traceMsg.event.assistant_output, "Captured via Request object");
-  assert.equal(traceMsg.event.session_id, yuanbao ? "yb-123" : "conv_req_1");
+  assert.equal(traceMsg.event.assistant_output, gemini ? geminiAnswer : "Captured via Request object");
+  assert.equal(traceMsg.event.session_id, gemini ? "c_gem12345" : yuanbao ? "yb-123" : "conv_req_1");
 
-  console.log("PASS testInterceptorToBridgeEndToEndWithRequestObject");
+  return traceMsg;
 }
 
 function testYuanbaoStream() {
@@ -340,11 +363,50 @@ function testYuanbaoStream() {
   assert.equal(core.evaluateEvidence("https://yuanbao.tencent.com/api/history", "text/event-stream", sse).valid, false);
 }
 
+async function verifyConcurrentUpload(messages, count) {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const timers = [];
+  const batches = [];
+  let listener;
+  const stats = {};
+  vm.runInNewContext(readFileSync(new URL("../extension/background.js", import.meta.url), "utf8"), {
+    setTimeout(callback) {
+      timers.push(callback);
+      return timers.length;
+    },
+    chrome: {
+      runtime: { onMessage: { addListener(callback) { listener = callback; } } },
+      storage: { local: {
+        async get() { return stats; },
+        async set(values) { Object.assign(stats, values); }
+      } }
+    },
+    async fetch(url, options) {
+      assert.equal(url, "http://127.0.0.1:8765/api/ingest");
+      batches.push(JSON.parse(options.body));
+      return { ok: true };
+    }
+  });
+  const expected = Array.from({ length: count }, (_, index) => ({
+    ...messages[index % messages.length].event, request_id: "test_" + index
+  }));
+  for (const event of expected) listener({ type: "tp_trace_event", event }, {}, () => {});
+  while (timers.length) await timers.shift()();
+  assert.deepEqual(batches.flatMap(batch => batch.events), JSON.parse(JSON.stringify(expected)));
+  assert.ok(batches.every(batch => batch.events.length <= 20));
+  assert.equal(stats.tp_stats.valid_sessions_parsed, count);
+  console.log("PASS concurrent upload (" + count + " sessions)");
+}
+
 testYuanbaoStream();
 await testBranch2ErrorIsolation();
 await testRealLongStream30MBBackpressureCancel();
 await testEvidenceDrivenNoiseFilterAndSseParser();
-await testInterceptorToBridgeEndToEndWithRequestObject({ opaque: true, lateBridge: true });
-await testInterceptorToBridgeEndToEndWithRequestObject();
-await testInterceptorToBridgeEndToEndWithRequestObject({ yuanbao: true });
+await captureFrame({ opaque: true, lateBridge: true });
+const simultaneous = await Promise.all([
+  captureFrame(), captureFrame({ gemini: true }), captureFrame({ yuanbao: true })
+]);
+await verifyConcurrentUpload(simultaneous, 3);
+await verifyConcurrentUpload(simultaneous, 21);
 console.log("ALL EXTENSION STREAM TESTS PASSED");

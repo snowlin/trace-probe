@@ -195,6 +195,8 @@ async function flushNow() {
   } catch (_e) {
     // Local server offline: drop gracefully without blocking or retrying infinitely
     await persistStats({ last_error: "本地 Trace-Probe 服务未连接（已安全降级丢弃）" });
+  } finally {
+    if (pendingEvents.length > 0) scheduleFlush();
   }
 }
 

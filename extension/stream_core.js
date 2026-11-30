@@ -130,7 +130,7 @@
   function extractGeminiContent(rawText) {
     const text = String(rawText || "");
     const lines = text.split(/\r?\n/);
-    let bestAnswer = "";
+    let latestAnswer = "";
     let bestConversationId = "";
 
     for (let i = 0; i < lines.length; i++) {
@@ -158,14 +158,9 @@
             for (let c = 0; c < inner[4].length; c++) {
               const cand = inner[4][c];
               if (!Array.isArray(cand)) continue;
-              if (typeof cand[1] === "string" && cand[1].length >= bestAnswer.length) {
-                bestAnswer = cand[1];
-              } else if (Array.isArray(cand[1])) {
-                for (let sIdx = 0; sIdx < cand[1].length; sIdx++) {
-                  if (typeof cand[1][sIdx] === "string" && cand[1][sIdx].length >= bestAnswer.length) {
-                    bestAnswer = cand[1][sIdx];
-                  }
-                }
+              const parts = Array.isArray(cand[1]) ? cand[1] : [cand[1]];
+              for (const part of parts) {
+                if (typeof part === "string" && part) latestAnswer = part;
               }
             }
           }
@@ -175,7 +170,7 @@
 
     return {
       model: "",
-      assistant_output: bestAnswer,
+      assistant_output: latestAnswer,
       thinking: "",
       conversation_id: bestConversationId
     };
