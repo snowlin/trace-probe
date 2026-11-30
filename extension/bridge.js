@@ -31,12 +31,22 @@
   window.addEventListener("message", function(event) {
     try {
       if (event.source !== window) return;
-      if (event.origin !== window.location.origin) return;
+      const winOrigin = window.location.origin;
+      if (winOrigin !== "null" && event.origin !== winOrigin) return;
       const data = event.data;
       if (!data || typeof data !== "object" || data.__trace_probe_v1__ !== true) return;
 
       const serialized = JSON.stringify(data);
       if (serialized.length > MAX_BRIDGE_PAYLOAD_BYTES) return;
+
+      if (data.kind === "metric_hook_ready") {
+        chrome.runtime.sendMessage({
+          type: "tp_hook_ready",
+          origin: typeof data.origin === "string" ? data.origin.slice(0, 128) : "",
+          is_iframe: Boolean(data.is_iframe)
+        }).catch(function() {});
+        return;
+      }
 
       if (data.kind === "metric_noise") {
         chrome.runtime.sendMessage({

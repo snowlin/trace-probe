@@ -177,14 +177,134 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
   const gemReqBody = "f.req=" + encodeURIComponent(JSON.stringify([null, JSON.stringify([["整理 X 高级搜索指令"]])]));
   assert.equal(core.extractGeminiPrompt(gemReqBody), "整理 X 高级搜索指令");
 
-  // Manifest must enable all_frames: true for split-screen iframe extensions (e.g. Ask-AI-Together)
+  // Manifest must enable all_frames, match_about_blank, match_origin_as_fallback & scripting/webNavigation
   const manifest = require("../extension/manifest.json");
   assert.ok(manifest.content_scripts.every((cs) => cs.all_frames === true), "all_frames must be true");
+  assert.ok(manifest.content_scripts.every((cs) => cs.match_about_blank === true), "match_about_blank must be true");
+  assert.ok(manifest.content_scripts.every((cs) => cs.match_origin_as_fallback === true), "match_origin_as_fallback must be true");
+  assert.ok(manifest.permissions.includes("scripting"), "scripting permission required");
+  assert.ok(manifest.permissions.includes("webNavigation"), "webNavigation permission required");
+
+  // Bare v patch array without outer o:"patch"
+  const barePatchSse = [
+    'data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"Bare patch"}]}',
+    'data: [DONE]'
+  ].join("\n");
+  assert.equal(core.extractSseContent(barePatchSse).assistant_output, "Bare patch");
+
+  // Gemini URLSearchParams body
+  const gemParams = new URLSearchParams({ f_dummy: "1", "f.req": JSON.stringify([null, JSON.stringify([["Gemini URLSearchParams prompt"]])]) });
+  assert.equal(core.extractGeminiPrompt(gemParams), "Gemini URLSearchParams prompt");
 
   console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
+}
+
+async function testInterceptorToBridgeEndToEndWithRequestObject() {
+  const fs = require("node:fs");
+  const vm = require("node:vm");
+  const path = require("node:path");
+
+  const listeners = [];
+  const sentMessages = [];
+  const sseBody = [
+    'data: {"v":{"conversation_id":"conv_req_1","message":{"author":{"role":"assistant"},"metadata":{"model_slug":"gpt-5"},"content":{"parts":[""]}}}}',
+    'data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"Captured via Request object"}]}',
+    'data: [DONE]'
+  ].join("\n");
+
+  const windowObj = {
+    location: { href: "https://chatgpt.com/c/conv_req_1", origin: "https://chatgpt.com", pathname: "/c/conv_req_1" },
+    self: null,
+    top: {}, // simulate iframe (self !== top)
+    document: { title: "ChatGPT" },
+    addEventListener(type, fn) {
+      if (type === "message") listeners.push(fn);
+    },
+    postMessage(data, targetOrigin) {
+      for (const fn of listeners) {
+        fn({ source: windowObj, origin: targetOrigin === "*" ? "https://chatgpt.com" : targetOrigin, data });
+      }
+    },
+    fetch: async function(_input, _init) {
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(encoder.encode(sseBody));
+            c.close();
+          }
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } }
+      );
+    }
+  };
+  windowObj.self = windowObj;
+
+  const sandbox = {
+    window: windowObj,
+    globalThis: windowObj,
+    document: windowObj.document,
+    Request,
+    Response,
+    Headers,
+    URL,
+    URLSearchParams,
+    TextDecoder,
+    Promise,
+    Set,
+    Map,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    Math,
+    Date,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      runtime: {
+        sendMessage(msg) {
+          sentMessages.push(msg);
+          return Promise.resolve({ ok: true });
+        }
+      }
+    }
+  };
+  vm.createContext(sandbox);
+
+  const extDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../extension");
+  vm.runInContext(fs.readFileSync(path.join(extDir, "bridge.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(extDir, "stream_core.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(extDir, "interceptor.js"), "utf8"), sandbox);
+
+  const req = new Request("https://chatgpt.com/backend-api/f/conversation", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Prompt inside Request" })
+  });
+  const resp = await windowObj.fetch(req);
+  const pageText = await resp.text();
+  assert.equal(pageText, sseBody);
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  const hookMsg = sentMessages.find((m) => m.type === "tp_hook_ready");
+  assert.ok(hookMsg, "Expected tp_hook_ready message");
+  assert.equal(hookMsg.is_iframe, true);
+
+  const traceMsg = sentMessages.find((m) => m.type === "tp_trace_event");
+  assert.ok(traceMsg, "Expected tp_trace_event message");
+  assert.equal(traceMsg.event.source_type, "web_chatgpt");
+  assert.equal(traceMsg.event.user_input, "Prompt inside Request");
+  assert.equal(traceMsg.event.assistant_output, "Captured via Request object");
+  assert.equal(traceMsg.event.session_id, "conv_req_1");
+
+  console.log("PASS testInterceptorToBridgeEndToEndWithRequestObject");
 }
 
 await testBranch2ErrorIsolation();
 await testRealLongStream30MBBackpressureCancel();
 await testEvidenceDrivenNoiseFilterAndSseParser();
+await testInterceptorToBridgeEndToEndWithRequestObject();
 console.log("ALL EXTENSION STREAM TESTS PASSED");

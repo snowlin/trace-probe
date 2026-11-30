@@ -66,11 +66,21 @@
   /**
    * Extract user prompt from Gemini's `f.req=...` form-urlencoded request body.
    */
-  function extractGeminiPrompt(bodyStr) {
-    if (!bodyStr || typeof bodyStr !== "string") return "";
+  function extractGeminiPrompt(bodyInput) {
+    if (!bodyInput) return "";
     try {
-      const params = new URLSearchParams(bodyStr);
-      const freq = params.get("f.req");
+      let freq = "";
+      if (typeof FormData !== "undefined" && bodyInput instanceof FormData) {
+        const val = bodyInput.get("f.req");
+        freq = typeof val === "string" ? val : "";
+      } else {
+        const bodyStr = typeof bodyInput === "string"
+          ? bodyInput
+          : (typeof URLSearchParams !== "undefined" && bodyInput instanceof URLSearchParams ? bodyInput.toString() : "");
+        if (!bodyStr) return "";
+        const params = new URLSearchParams(bodyStr);
+        freq = params.get("f.req") || "";
+      }
       if (!freq) return "";
       const outer = JSON.parse(freq);
       if (Array.isArray(outer) && typeof outer[1] === "string") {
@@ -221,8 +231,8 @@
           }
         }
 
-        // ChatGPT v1 patch array: {"o": "patch", "v": [{"p": "/message/content/parts/0", "o": "append", "v": "..."}]}
-        if (obj.o === "patch" && Array.isArray(obj.v)) {
+        // ChatGPT v1 patch array: {"o": "patch", "v": [{"p": "/message/content/parts/0", "o": "append", "v": "..."}]} or bare {"v": [...]}
+        if ((obj.o === "patch" || !obj.o) && Array.isArray(obj.v)) {
           for (let pIdx = 0; pIdx < obj.v.length; pIdx++) {
             const patch = obj.v[pIdx];
             if (patch && typeof patch.v === "string" && (patch.o === "append" || patch.o === "add")) {
@@ -377,9 +387,8 @@
     consumeTeeBranchSafely: consumeTeeBranchSafely
   };
 
+  globalScope.__TraceProbeStreamCore = api;
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
-  } else {
-    globalScope.__TraceProbeStreamCore = api;
   }
 })(typeof globalThis !== "undefined" ? globalThis : window);

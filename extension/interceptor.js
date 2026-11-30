@@ -34,11 +34,14 @@
 
   function extractUserPromptFromBody(body, urlStr) {
     try {
-      if (!body || typeof body !== "string") return "";
-      if (core.isGeminiStreamUrl(urlStr) || body.includes("f.req=")) {
+      if (!body) return "";
+      if (core.isGeminiStreamUrl(urlStr) || (typeof body === "string" && body.includes("f.req=")) ||
+          (typeof FormData !== "undefined" && body instanceof FormData) ||
+          (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams)) {
         const gPrompt = core.extractGeminiPrompt(body);
         if (gPrompt) return gPrompt;
       }
+      if (typeof body !== "string") return "";
       const parsed = JSON.parse(body);
       if (parsed && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
         const last = parsed.messages[parsed.messages.length - 1];
@@ -54,12 +57,29 @@
 
   function postToBridge(payload) {
     try {
+      const origin = window.location.origin;
+      const targetOrigin = origin && origin !== "null" ? origin : "*";
       window.postMessage(
         Object.assign({ __trace_probe_v1__: true }, payload),
-        window.location.origin
+        targetOrigin
       );
     } catch (_e) {}
   }
+
+  // Notify ISOLATED bridge after current tick so bridge.js listener is registered
+  setTimeout(function() {
+    let isIframe = false;
+    try {
+      isIframe = window.self !== window.top;
+    } catch (_e) {
+      isIframe = true;
+    }
+    postToBridge({
+      kind: "metric_hook_ready",
+      origin: window.location.origin || "",
+      is_iframe: isIframe
+    });
+  }, 0);
 
   function buildSessionId(sourceType, extractedConvId) {
     if (extractedConvId) {
@@ -127,6 +147,19 @@
     window.fetch = async function(input, init) {
       const rawUrl = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
       const fullUrl = core.resolveUrl(rawUrl, window.location.href);
+      let reqBodyPromise = null;
+      let abortSignal = init && init.signal ? init.signal : null;
+      try {
+        if (init && init.body !== undefined) {
+          reqBodyPromise = Promise.resolve(init.body);
+        } else if (typeof Request !== "undefined" && input instanceof Request) {
+          if (!abortSignal && input.signal) abortSignal = input.signal;
+          if (input.method && input.method.toUpperCase() !== "GET" && input.method.toUpperCase() !== "HEAD") {
+            reqBodyPromise = input.clone().text().catch(function() { return ""; });
+          }
+        }
+      } catch (_e) {}
+
       const response = await nativeFetch(input, init);
 
       try {
@@ -148,11 +181,11 @@
         const pageBranch = branches[0];
         const probeBranch = branches[1];
 
-        const userPrompt = extractUserPromptFromBody(init && init.body, fullUrl);
+        const rawReqBody = reqBodyPromise ? await reqBodyPromise.catch(function() { return ""; }) : "";
+        const userPrompt = extractUserPromptFromBody(rawReqBody, fullUrl);
         const startedAtIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
         const safeHeaders = core.filterSafeHeaders(response.headers);
         const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
-        const abortSignal = init && init.signal ? init.signal : null;
 
         Promise.resolve().then(async function() {
           let onAbort = null;
@@ -224,7 +257,7 @@
         if (fullUrl && !core.isNoiseUrl(fullUrl) && (this.__tp_method === "POST" || core.isGeminiStreamUrl(fullUrl))) {
           const startedMs = Date.now();
           const startedAtIso = new Date(startedMs).toISOString().replace(/\.\d{3}Z$/, "Z");
-          const userPrompt = extractUserPromptFromBody(typeof body === "string" ? body : "", fullUrl);
+          const userPrompt = extractUserPromptFromBody(body, fullUrl);
           const reqId = "xhr_" + startedMs + "_" + Math.random().toString(36).slice(2, 8);
           let ttftMs = null;
           let chunkCount = 0;

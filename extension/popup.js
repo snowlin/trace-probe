@@ -9,6 +9,7 @@
     const st = (res && res.tp_stats) || {};
     chk.checked = cfg.enabled !== false;
     inp.value = String(cfg.port || 8765);
+    document.getElementById("st-frames").textContent = String(st.hooked_frames || 0) + (st.last_hook_origin ? " (" + st.last_hook_origin.replace(/^https?:\/\//, "") + ")" : "");
     document.getElementById("st-captured").textContent = String(st.captured_requests || 0);
     document.getElementById("st-noise").textContent = String(st.excluded_noise_requests || 0);
     document.getElementById("st-valid").textContent = String(st.valid_sessions_parsed || 0);
