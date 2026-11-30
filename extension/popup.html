@@ -19,7 +19,10 @@
     <span>127.0.0.1:<input type="number" id="inp-port" value="8765" min="1024" max="65535" /></span>
   </div>
   <div class="box">
-    <div><strong>实时运行状态（自动统计）</strong></div>
+    <div class="row" style="margin-top:0;">
+      <strong>实时运行状态（v<span id="st-ver">-</span>）</strong>
+      <button id="btn-reset" style="background:#334155;color:#e2e8f0;border:none;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;">重置计数</button>
+    </div>
     <div class="row"><span>已挂载页面/Frame</span><strong id="st-frames">0</strong></div>
     <div class="row"><span>已捕获请求</span><strong id="st-captured">0</strong></div>
     <div class="row"><span>已排除噪声</span><strong id="st-noise">0</strong></div>

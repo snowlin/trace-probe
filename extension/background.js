@@ -35,6 +35,8 @@ async function getConfig() {
 
 let statsQueue = Promise.resolve();
 
+const EXT_VERSION = chrome.runtime && chrome.runtime.getManifest ? chrome.runtime.getManifest().version : "0.1.1";
+
 function persistStats(delta) {
   statsQueue = statsQueue.then(async function() {
     try {
@@ -49,8 +51,10 @@ function persistStats(delta) {
         last_hook_origin: "",
         last_diag: "",
         recent_diags: [],
+        ext_version: EXT_VERSION,
         last_error: ""
       };
+      cur.ext_version = EXT_VERSION;
       cur.captured_requests += delta.captured_requests || 0;
       cur.excluded_noise_requests += delta.excluded_noise_requests || 0;
       cur.valid_sessions_parsed += delta.valid_sessions_parsed || 0;
