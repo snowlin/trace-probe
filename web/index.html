@@ -71,10 +71,15 @@
   .chain-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; border: 1px solid var(--border); background: #162033; color: var(--text); white-space: nowrap; }
   .chain-chip:hover { border-color: var(--accent); }
   .chain-chip.c-user { border-color: rgba(34,197,94,0.5); color: #86efac; }
+  .chain-chip.c-system { border-color: rgba(148,163,184,0.45); color: #cbd5e1; background: #131b2b; }
   .chain-chip.c-model { border-color: rgba(167,139,250,0.55); color: #ddd6fe; }
   .chain-chip.c-tool { border-color: rgba(56,189,248,0.45); color: #bae6fd; }
   .chain-chip.c-assistant { border-color: rgba(34,197,94,0.45); color: #bbf7d0; }
+  .chain-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 10px; border: 1px dashed rgba(167,139,250,0.35); background: rgba(167,139,250,0.06); }
+  .chain-sep { color: #64748b; font-size: 11px; user-select: none; padding: 0 1px; }
   .chain-arrow { color: #64748b; font-size: 11px; user-select: none; }
+  .chain-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin: 6px 0 10px 0; }
+  .chain-legend .chain-chip { cursor: default; font-size: 10.5px; padding: 1px 7px; }
 
   .mc-card { border: 1px solid #3b3563; border-radius: 8px; margin: 10px 0; background: #12182b; overflow: hidden; }
   .mc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(167,139,250,0.1); border-bottom: 1px solid #2e2a4a; }
@@ -990,9 +995,22 @@
       if (node.type === "single") {
         const sp = node.span;
         addArrow();
-        const chip = el("span", "chain-chip " + (sp.kind === "user" ? "c-user" : "c-tool"),
+        let chipClass = "c-tool";
+        let chipTitle = sp.name || sp.kind;
+        if (sp.kind === "user") {
+          chipClass = "c-user";
+          chipTitle = "用户输入";
+        } else if (sp.kind === "assistant") {
+          chipClass = "c-assistant";
+          chipTitle = "模型回复";
+        } else if (sp.name === "SYSTEM_MESSAGE" || (sp.payload && sp.payload.raw_type === "SYSTEM_MESSAGE")) {
+          chipClass = "c-system";
+          chipTitle = "系统注入消息（非工具调用）";
+        }
+        const chip = el("span", "chain-chip " + chipClass,
           (sp.kind === "user" ? "User" : (sp.name || sp.kind)) + " (" + fmtBytes(sp.byte_size) + ")"
         );
+        chip.title = chipTitle;
         chip.addEventListener("click", function() { locateSpan(sp.span_id); });
         strip.appendChild(chip);
       } else {
@@ -1000,38 +1018,48 @@
         callCounter.seq += 1;
         g.seq = callCounter.seq;
         const mc = g.model_call;
+        addArrow();
+        const grpEl = el("span", "chain-group");
         if (mc) {
           const p = mc.payload || {};
           const ratioStr = p.cache_hit_ratio !== null && p.cache_hit_ratio !== undefined
             ? (" · " + (p.cache_hit_ratio * 100).toFixed(0) + "% cache")
             : "";
-          addArrow();
           const mcChip = el("span", "chain-chip c-model",
             "Call #" + g.seq + " (" + fmtShortTokens(p.input_tokens) + ratioStr + ")"
           );
+          mcChip.title = "第 " + g.seq + " 次模型调用，虚线框内为其同次产出的工具调用/文本回复";
           mcChip.addEventListener("click", function() { locateSpan(mc.span_id); });
-          strip.appendChild(mcChip);
+          grpEl.appendChild(mcChip);
         }
+        let childIdx = 0;
         g.children.forEach(function(ch) {
           if (ch.kind === "tool_call") {
             const resList = resultsByToolCallId[ch.span_id] || [];
             const resBytes = resList.reduce(function(acc, r) { return acc + (r.byte_size || 0); }, 0);
-            addArrow();
+            if (childIdx === 0 && mc) grpEl.appendChild(el("span", "chain-sep", "↳"));
+            else if (childIdx > 0) grpEl.appendChild(el("span", "chain-sep", "+"));
             const skTag = (Array.isArray(ch.skills) && ch.skills.length > 0)
               ? (" [Skill: " + ch.skills.join(",") + "]")
               : "";
             const tcChip = el("span", "chain-chip c-tool",
               (ch.name || "tool") + skTag + (resList.length ? (" → " + fmtBytes(resBytes)) : "")
             );
+            tcChip.title = "Call #" + g.seq + " 发起的工具调用" + (resList.length ? "（含返回字节数）" : "");
             tcChip.addEventListener("click", function() { locateSpan(ch.span_id); });
-            strip.appendChild(tcChip);
+            grpEl.appendChild(tcChip);
+            childIdx += 1;
           } else if (ch.kind === "assistant") {
-            addArrow();
+            if (childIdx === 0 && mc) grpEl.appendChild(el("span", "chain-sep", "↳"));
+            else if (childIdx > 0) grpEl.appendChild(el("span", "chain-sep", "+"));
             const aChip = el("span", "chain-chip c-assistant", "Assistant (" + fmtBytes(ch.byte_size) + ")");
+            aChip.title = "Call #" + g.seq + " 输出的模型文本回复";
             aChip.addEventListener("click", function() { locateSpan(ch.span_id); });
-            strip.appendChild(aChip);
+            grpEl.appendChild(aChip);
+            childIdx += 1;
           }
         });
+        strip.appendChild(grpEl);
       }
     });
     tBox.appendChild(strip);
@@ -1353,6 +1381,15 @@
       wfBtns.appendChild(bColAll);
       wfTop.appendChild(wfBtns);
       wfCard.appendChild(wfTop);
+
+      const legend = el("div", "chain-legend");
+      legend.appendChild(el("span", "chain-chip c-user", "用户输入"));
+      legend.appendChild(el("span", "chain-chip c-system", "系统消息"));
+      legend.appendChild(el("span", "chain-chip c-model", "模型调用"));
+      legend.appendChild(el("span", "chain-chip c-tool", "工具调用 → 返回"));
+      legend.appendChild(el("span", "chain-chip c-assistant", "模型回复"));
+      legend.appendChild(el("span", "", "虚线框内为同次模型调用的并列产出（↳ 归属 / + 并列），框间 → 为时序推进"));
+      wfCard.appendChild(legend);
 
       const callCounter = { seq: 0 };
       turns.forEach(function(turn) {
