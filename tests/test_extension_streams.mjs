@@ -199,22 +199,27 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
   console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
 }
 
-async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false, lateBridge = false } = {}) {
+async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false, lateBridge = false, yuanbao = false } = {}) {
   const fs = require("node:fs");
   const vm = require("node:vm");
   const path = require("node:path");
 
   const listeners = [];
   const sentMessages = [];
-  const sseBody = [
+  const origin = yuanbao ? "https://yuanbao.tencent.com" : "https://chatgpt.com";
+  const requestPath = yuanbao ? "/api/chat/yb-123" : "/backend-api/f/conversation";
+  const sseBody = yuanbao ? [
+    'data: {"type":"text","msg":"Captured via Request object"}',
+    'data: [DONE]'
+  ].join("\n\n") : [
     'data: {"v":{"conversation_id":"conv_req_1","message":{"author":{"role":"assistant"},"metadata":{"model_slug":"gpt-5"},"content":{"parts":[""]}}}}',
     'data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"Captured via Request object"}]}',
     'data: [DONE]'
   ].join("\n");
 
   const windowObj = {
-    location: { href: "https://chatgpt.com/c/conv_req_1", origin: "https://chatgpt.com", pathname: "/c/conv_req_1" },
-    origin: opaque ? "null" : "https://chatgpt.com",
+    location: { href: origin + "/chat", origin, pathname: "/chat" },
+    origin: opaque ? "null" : origin,
     self: null,
     top: {}, // simulate iframe (self !== top)
     document: { title: "ChatGPT" },
@@ -237,7 +242,7 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
             c.close();
           }
         }),
-        { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } }
+        { status: 200, headers: { "content-type": yuanbao ? "text/plain" : "text/event-stream; charset=utf-8" } }
       );
     }
   };
@@ -289,10 +294,10 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
   }
   injectBridge(); // Static injection and recovery must share one listener.
 
-  const req = new Request("https://chatgpt.com/backend-api/f/conversation", {
+  const req = new Request(origin + requestPath, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ prompt: "Prompt inside Request" })
+    body: JSON.stringify(yuanbao ? { displayPrompt: "Prompt inside Request" } : { prompt: "Prompt inside Request" })
   });
   const resp = await windowObj.fetch(req);
   const pageText = await resp.text();
@@ -308,17 +313,38 @@ async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false
   const traceMsg = sentMessages.find((m) => m.type === "tp_trace_event");
   assert.ok(traceMsg, "Expected tp_trace_event message");
   assert.equal(sentMessages.filter((m) => m.type === "tp_trace_event").length, 1);
-  assert.equal(traceMsg.event.source_type, "web_chatgpt");
+  assert.equal(traceMsg.event.source_type, yuanbao ? "web_yuanbao" : "web_chatgpt");
   assert.equal(traceMsg.event.user_input, "Prompt inside Request");
   assert.equal(traceMsg.event.assistant_output, "Captured via Request object");
-  assert.equal(traceMsg.event.session_id, "conv_req_1");
+  assert.equal(traceMsg.event.session_id, yuanbao ? "yb-123" : "conv_req_1");
 
   console.log("PASS testInterceptorToBridgeEndToEndWithRequestObject");
 }
 
+function testYuanbaoStream() {
+  const url = "https://yuanbao.tencent.com/api/chat/yb-123";
+  const manifest = require("../extension/manifest.json");
+  assert.ok(manifest.host_permissions.includes("https://yuanbao.tencent.com/*"));
+  assert.ok(manifest.content_scripts.every((entry) => entry.matches.includes("https://yuanbao.tencent.com/*")));
+  assert.equal(core.detectWebSource(url), "web_yuanbao");
+  const sse = [
+    'data: {"type":"think","content":"思考"}',
+    'data: {"type":"text","msg":"你好"}',
+    'data: {"type":"text","msg":"，我是元宝"}',
+    'data: {"type":"done","msg":"ignored"}'
+  ].join("\n\n");
+  assert.deepEqual(core.evaluateEvidence(url, "text/plain", sse).extracted, {
+    model: "", assistant_output: "你好，我是元宝", thinking: "思考", conversation_id: "yb-123"
+  });
+  assert.equal(core.evaluateEvidence(url, "application/json", '{"type":"error","msg":"login"}').valid, false);
+  assert.equal(core.evaluateEvidence("https://yuanbao.tencent.com/api/history", "text/event-stream", sse).valid, false);
+}
+
+testYuanbaoStream();
 await testBranch2ErrorIsolation();
 await testRealLongStream30MBBackpressureCancel();
 await testEvidenceDrivenNoiseFilterAndSseParser();
 await testInterceptorToBridgeEndToEndWithRequestObject({ opaque: true, lateBridge: true });
 await testInterceptorToBridgeEndToEndWithRequestObject();
+await testInterceptorToBridgeEndToEndWithRequestObject({ yuanbao: true });
 console.log("ALL EXTENSION STREAM TESTS PASSED");

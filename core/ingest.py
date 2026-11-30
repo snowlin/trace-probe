@@ -27,6 +27,7 @@ ALLOWED_WEB_SOURCES = {
     "web_chatgpt": "ChatGPT 网页 SSE 旁路",
     "web_claude": "Claude 网页 SSE 旁路",
     "web_gemini": "Gemini 网页 SSE 旁路",
+    "web_yuanbao": "腾讯元宝网页 SSE 旁路",
     "web_custom": "自定义 Web LLM SSE 旁路",
 }
 

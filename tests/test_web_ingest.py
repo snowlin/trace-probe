@@ -22,6 +22,29 @@ class TestWebIngestApi(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_yuanbao_turn_is_stored_under_its_own_source(self) -> None:
+        event = {
+            "source_type": "web_yuanbao",
+            "session_id": "yb-123",
+            "request_id": "req_yb_001",
+            "url": "https://yuanbao.tencent.com/api/chat/yb-123",
+            "user_input": "你好",
+            "assistant_output": "你好，我是元宝",
+        }
+        status, _, response = _dispatch(
+            self.app, "POST", "/api/ingest", json.dumps({"events": [event]}).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "chrome-extension://abcdefghijklmnop",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(response)["sessions"], ["web_yuanbao_yb-123"])
+        detail = self.storage.get_session_detail("web_yuanbao_yb-123")
+        self.assertEqual(detail["session"]["source_type"], "web_yuanbao")
+        spans = detail["turns"][0]["spans"]
+        self.assertIn("你好，我是元宝", [span["payload"].get("content") for span in spans])
+
     def test_web_ingest_idempotent_headers_stripped_and_unavailable_not_zero(self) -> None:
         payload = {
             "runtime_metrics_delta": {

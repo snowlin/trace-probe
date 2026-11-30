@@ -48,6 +48,9 @@
         }
         if (last && typeof last.content === "string") return last.content.slice(0, 8000);
       }
+      if (core.yuanbaoConversationId(urlStr) && typeof parsed?.displayPrompt === "string") {
+        return parsed.displayPrompt.slice(0, 8000);
+      }
       if (parsed && typeof parsed.prompt === "string") return parsed.prompt.slice(0, 8000);
     } catch (_e) {}
     return "";
@@ -101,7 +104,9 @@
 
     turnCounter += 1;
     let extracted;
-    if (evCheck.kind === "gemini_batchexecute") {
+    if (evCheck.kind === "yuanbao_sse") {
+      extracted = evCheck.extracted;
+    } else if (evCheck.kind === "gemini_batchexecute") {
       extracted = core.extractGeminiContent(meta.rawText);
     } else if (evCheck.kind === "sse") {
       extracted = core.extractSseContent(meta.rawText);
@@ -170,7 +175,7 @@
         const ctLower = contentType.toLowerCase();
         const isCandidate = ctLower.includes("text/event-stream") ||
           ctLower.includes("application/json") ||
-          core.isGeminiStreamUrl(fullUrl);
+          core.isGeminiStreamUrl(fullUrl) || Boolean(core.yuanbaoConversationId(fullUrl));
         if (!isCandidate || !response.body || typeof response.body.tee !== "function") {
           let skipDiag = "";
           try {

@@ -79,7 +79,8 @@ const TARGET_HOSTS = new Set([
   "chatgpt.com",
   "chat.openai.com",
   "claude.ai",
-  "gemini.google.com"
+  "gemini.google.com",
+  "yuanbao.tencent.com"
 ]);
 
 function isTargetWebUrl(urlStr) {

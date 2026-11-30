@@ -31,6 +31,7 @@
       if (host === "chatgpt.com" || host.endsWith(".chatgpt.com") || host === "chat.openai.com") return "web_chatgpt";
       if (host === "claude.ai" || host.endsWith(".claude.ai")) return "web_claude";
       if (host === "gemini.google.com") return "web_gemini";
+      if (host === "yuanbao.tencent.com") return "web_yuanbao";
       return "web_custom";
     } catch (_e) {
       return "web_custom";
@@ -40,6 +41,36 @@
   function isNoiseUrl(urlStr) {
     if (!urlStr || typeof urlStr !== "string") return true;
     return NOISE_PATH_RE.test(urlStr);
+  }
+
+  function yuanbaoConversationId(urlStr) {
+    try {
+      const url = new URL(urlStr);
+      if (url.origin !== "https://yuanbao.tencent.com") return "";
+      const match = /^\/api\/chat\/([a-zA-Z0-9_-]+)\/?$/.exec(url.pathname);
+      return match ? match[1] : "";
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  function extractYuanbaoStream(text, conversationId) {
+    const answer = [];
+    const thinking = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const frame = JSON.parse(line.slice(5));
+        if (frame?.type === "text" && typeof frame.msg === "string") answer.push(frame.msg);
+        if (frame?.type === "think" && typeof frame.content === "string") thinking.push(frame.content);
+      } catch (_e) {}
+    }
+    return {
+      model: "",
+      assistant_output: answer.join(""),
+      thinking: thinking.join(""),
+      conversation_id: conversationId
+    };
   }
 
   function isGeminiStreamUrl(urlStr) {
@@ -159,6 +190,16 @@
     }
     const ct = String(contentType || "").toLowerCase();
     const text = String(rawText || "");
+
+    if (detectWebSource(urlStr) === "web_yuanbao") {
+      const conversationId = yuanbaoConversationId(urlStr);
+      if (!conversationId) return { valid: false, reason: "yuanbao_non_chat_endpoint" };
+      const extracted = extractYuanbaoStream(text, conversationId);
+      if (extracted.assistant_output || extracted.thinking) {
+        return { valid: true, kind: "yuanbao_sse", extracted: extracted };
+      }
+      return { valid: false, reason: "yuanbao_no_chat_frames" };
+    }
 
     // Gemini StreamGenerate batchexecute protocol (starts with )]}' and contains "wrb.fr")
     if (isGeminiStreamUrl(urlStr) && text.includes("wrb.fr")) {
@@ -388,6 +429,7 @@
     detectWebSource: detectWebSource,
     isNoiseUrl: isNoiseUrl,
     isGeminiStreamUrl: isGeminiStreamUrl,
+    yuanbaoConversationId: yuanbaoConversationId,
     filterSafeHeaders: filterSafeHeaders,
     extractGeminiPrompt: extractGeminiPrompt,
     extractGeminiContent: extractGeminiContent,
