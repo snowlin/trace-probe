@@ -474,8 +474,19 @@
       const data = await apiJson("/api/sessions?" + params.toString());
       const sessions = data.sessions || [];
       if (sessions.length === 0) {
-        listEl.appendChild(el("div", "muted", "暂无匹配会话。点击上方「立即增量扫描」采集本机日志。"));
+        currentSessionId = null;
+        const emptyMsg = src && src.startsWith("web_")
+          ? "暂无 " + src + " 网页采集会话。请确认已在 Chrome 刷新扩展与目标网页，并发送过至少一条新对话（仅捕获刷新后的新请求）。"
+          : "暂无匹配会话。可调整筛选条件或点击上方「立即增量扫描」采集本机日志。";
+        listEl.appendChild(el("div", "muted", emptyMsg));
+        const pane = document.getElementById("detail-pane");
+        clear(pane);
+        pane.appendChild(el("div", "card muted", emptyMsg));
         return;
+      }
+      if (!currentSessionId || !sessions.some(function(s) { return s.session_id === currentSessionId; })) {
+        currentSessionId = sessions[0].session_id;
+        loadSessionDetail(currentSessionId);
       }
       sessions.forEach(function(s) {
         const item = el("div", "session-item" + (s.session_id === currentSessionId ? " active" : ""));
@@ -503,10 +514,6 @@
         });
         listEl.appendChild(item);
       });
-      if (!currentSessionId && sessions.length > 0) {
-        currentSessionId = sessions[0].session_id;
-        loadSessionDetail(currentSessionId);
-      }
     } catch (e) {
       listEl.appendChild(el("div", "muted", "会话列表加载失败: " + e.message));
     }
@@ -1377,6 +1384,12 @@
   });
 
   document.getElementById("btn-filter").addEventListener("click", loadSessions);
+  document.getElementById("filter-source").addEventListener("change", loadSessions);
+  ["filter-model", "filter-since"].forEach(function(id) {
+    document.getElementById(id).addEventListener("keydown", function(e) {
+      if (e.key === "Enter") loadSessions();
+    });
+  });
 
   document.getElementById("tab-formatted").addEventListener("click", function() {
     modalState.mode = "formatted";
