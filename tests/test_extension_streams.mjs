@@ -369,14 +369,21 @@ async function verifyConcurrentUpload(messages, count) {
   const timers = [];
   const batches = [];
   let listener;
+  let externalListener;
+  const manifest = require("../extension/manifest.json");
   const stats = {};
   vm.runInNewContext(readFileSync(new URL("../extension/background.js", import.meta.url), "utf8"), {
+    URL,
     setTimeout(callback) {
       timers.push(callback);
       return timers.length;
     },
     chrome: {
-      runtime: { onMessage: { addListener(callback) { listener = callback; } } },
+      runtime: {
+        getManifest: () => manifest,
+        onMessage: { addListener(callback) { listener = callback; } },
+        onMessageExternal: { addListener(callback) { externalListener = callback; } }
+      },
       storage: { local: {
         async get() { return stats; },
         async set(values) { Object.assign(stats, values); }
@@ -391,7 +398,20 @@ async function verifyConcurrentUpload(messages, count) {
   const expected = Array.from({ length: count }, (_, index) => ({
     ...messages[index % messages.length].event, request_id: "test_" + index
   }));
-  for (const event of expected) listener({ type: "tp_trace_event", event }, {}, () => {});
+  const id = manifest.externally_connectable.ids[0];
+  const firstMessage = { type: "tp_trace_event", event: expected[0] };
+  for (const sender of [
+    { id: "untrusted", frameId: 1, url: firstMessage.event.url },
+    { id, frameId: 0, url: firstMessage.event.url },
+    { id, frameId: 1, url: "https://example.com" }
+  ]) {
+    externalListener(firstMessage, sender, () => assert.fail("Rejected sender received an acknowledgement"));
+  }
+  for (const [index, event] of expected.entries()) {
+    const message = { type: "tp_trace_event", event };
+    if (index === 0) listener(message, {}, () => {});
+    else externalListener(message, { id, frameId: index, url: event.url }, () => {});
+  }
   while (timers.length) await timers.shift()();
   assert.deepEqual(batches.flatMap(batch => batch.events), JSON.parse(JSON.stringify(expected)));
   assert.ok(batches.every(batch => batch.events.length <= 20));

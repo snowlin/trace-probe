@@ -200,7 +200,7 @@ async function flushNow() {
   }
 }
 
-chrome.runtime.onMessage.addListener(function(msg, _sender, sendResponse) {
+function handleCollectorMessage(msg, sendResponse) {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "tp_hook_ready") {
     persistStats({
@@ -231,4 +231,14 @@ chrome.runtime.onMessage.addListener(function(msg, _sender, sendResponse) {
     sendResponse({ ok: true });
     return;
   }
+}
+
+chrome.runtime.onMessage.addListener(function(msg, _sender, sendResponse) {
+  return handleCollectorMessage(msg, sendResponse);
+});
+
+chrome.runtime.onMessageExternal.addListener(function(msg, sender, sendResponse) {
+  const allowedIds = chrome.runtime.getManifest().externally_connectable.ids;
+  if (!allowedIds.includes(sender.id) || !(sender.frameId > 0) || !isTargetWebUrl(sender.url)) return;
+  return handleCollectorMessage(msg, sendResponse);
 });
