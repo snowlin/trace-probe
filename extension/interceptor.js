@@ -77,7 +77,8 @@
     postToBridge({
       kind: "metric_hook_ready",
       origin: window.location.origin || "",
-      is_iframe: isIframe
+      is_iframe: isIframe,
+      ready_state: document.readyState || ""
     });
   }, 0);
 
@@ -181,7 +182,13 @@
           ctLower.includes("application/json") ||
           core.isGeminiStreamUrl(fullUrl);
         if (!isCandidate || !response.body || typeof response.body.tee !== "function") {
-          postToBridge({ kind: "metric_noise" });
+          let skipDiag = "";
+          try {
+            const u = new URL(fullUrl);
+            const m = (init && init.method) ? String(init.method).toUpperCase() : ((typeof Request !== "undefined" && input instanceof Request) ? input.method : "GET");
+            skipDiag = m + " " + u.host + u.pathname.slice(0, 48) + " | ct=" + (ctLower.split(";")[0] || "none") + " | skip";
+          } catch (_e) {}
+          postToBridge({ kind: "metric_noise", diag: skipDiag });
           return response;
         }
 

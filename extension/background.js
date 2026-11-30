@@ -33,31 +33,42 @@ async function getConfig() {
   }
 }
 
-async function persistStats(delta) {
-  try {
-    const res = await chrome.storage.local.get(["tp_stats"]);
-    const cur = (res && res.tp_stats) || {
-      captured_requests: 0,
-      excluded_noise_requests: 0,
-      valid_sessions_parsed: 0,
-      parse_errors: 0,
-      degraded_cancellations: 0,
-      hooked_frames: 0,
-      last_hook_origin: "",
-      last_diag: "",
-      last_error: ""
-    };
-    cur.captured_requests += delta.captured_requests || 0;
-    cur.excluded_noise_requests += delta.excluded_noise_requests || 0;
-    cur.valid_sessions_parsed += delta.valid_sessions_parsed || 0;
-    cur.parse_errors += delta.parse_errors || 0;
-    cur.degraded_cancellations += delta.degraded_cancellations || 0;
-    cur.hooked_frames = (cur.hooked_frames || 0) + (delta.hooked_frames || 0);
-    if (delta.last_hook_origin !== undefined) cur.last_hook_origin = delta.last_hook_origin;
-    if (delta.last_diag) cur.last_diag = delta.last_diag;
-    if (delta.last_error !== undefined) cur.last_error = delta.last_error;
-    await chrome.storage.local.set({ tp_stats: cur });
-  } catch (_e) {}
+let statsQueue = Promise.resolve();
+
+function persistStats(delta) {
+  statsQueue = statsQueue.then(async function() {
+    try {
+      const res = await chrome.storage.local.get(["tp_stats"]);
+      const cur = (res && res.tp_stats) || {
+        captured_requests: 0,
+        excluded_noise_requests: 0,
+        valid_sessions_parsed: 0,
+        parse_errors: 0,
+        degraded_cancellations: 0,
+        hooked_frames: 0,
+        last_hook_origin: "",
+        last_diag: "",
+        recent_diags: [],
+        last_error: ""
+      };
+      cur.captured_requests += delta.captured_requests || 0;
+      cur.excluded_noise_requests += delta.excluded_noise_requests || 0;
+      cur.valid_sessions_parsed += delta.valid_sessions_parsed || 0;
+      cur.parse_errors += delta.parse_errors || 0;
+      cur.degraded_cancellations += delta.degraded_cancellations || 0;
+      cur.hooked_frames = (cur.hooked_frames || 0) + (delta.hooked_frames || 0);
+      if (delta.last_hook_origin !== undefined) cur.last_hook_origin = delta.last_hook_origin;
+      if (delta.last_diag) {
+        cur.last_diag = delta.last_diag;
+        const list = Array.isArray(cur.recent_diags) ? cur.recent_diags : [];
+        list.unshift(delta.last_diag);
+        cur.recent_diags = list.slice(0, 4);
+      }
+      if (delta.last_error !== undefined) cur.last_error = delta.last_error;
+      await chrome.storage.local.set({ tp_stats: cur });
+    } catch (_e) {}
+  });
+  return statsQueue;
 }
 
 const TARGET_HOSTS = new Set([
@@ -187,7 +198,7 @@ chrome.runtime.onMessage.addListener(function(msg, _sender, sendResponse) {
   if (msg.type === "tp_hook_ready") {
     persistStats({
       hooked_frames: 1,
-      last_hook_origin: (msg.origin || "") + (msg.is_iframe ? " (iframe)" : "")
+      last_hook_origin: (msg.origin || "") + (msg.is_iframe ? " (iframe" : " (top") + (msg.ready_state ? "," + msg.ready_state : "") + ")"
     });
     sendResponse({ ok: true });
     return;

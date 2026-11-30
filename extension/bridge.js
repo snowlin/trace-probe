@@ -43,7 +43,8 @@
         chrome.runtime.sendMessage({
           type: "tp_hook_ready",
           origin: typeof data.origin === "string" ? data.origin.slice(0, 128) : "",
-          is_iframe: Boolean(data.is_iframe)
+          is_iframe: Boolean(data.is_iframe),
+          ready_state: typeof data.ready_state === "string" ? data.ready_state.slice(0, 24) : ""
         }).catch(function() {});
         return;
       }
