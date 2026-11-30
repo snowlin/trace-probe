@@ -18,6 +18,7 @@ from core.schema import (
     SpanKind,
     SpanRecord,
     TurnRecord,
+    analyze_repetitions,
     compute_cache_hit_ratio,
     detect_cache_cliffs,
     estimate_auxiliary_tokens,
@@ -857,6 +858,9 @@ class TraceStorage:
                 session.get("total_cached_tokens"),
             )
 
+            # Stage 2 shared cross-turn repetition analysis (F3.3 Layers 1 & 2)
+            repetition = analyze_repetitions(turns_out)
+
             return {
                 "session": session,
                 "turns": turns_out,
@@ -871,6 +875,7 @@ class TraceStorage:
                     "cache_cliffs": cache_cliffs,
                     "cache_cliff_granularity": "model_call" if model_call_series else "turn",
                     "cache_normalized": cache_normalized,
+                    "repetition": repetition,
                 },
             }
         finally:

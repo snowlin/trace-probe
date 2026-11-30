@@ -196,6 +196,154 @@ def detect_cache_cliffs(
     return cliffs
 
 
+def _unwrap_arg_str(val: Any) -> Any:
+    if isinstance(val, str):
+        s = val.strip()
+        if (s.startswith('"') and s.endswith('"')) or (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            try:
+                return json.loads(s)
+            except json.JSONDecodeError:
+                return s
+        return s
+    return val
+
+
+def _extract_tool_target(tool_name: str, args: Any) -> Optional[str]:
+    """Extract normalized read/execution target for Stage 2 Layer-1 'repeated_reads' analysis."""
+    unwrapped = _unwrap_arg_str(args)
+    if isinstance(unwrapped, dict):
+        for key in ("Path", "path", "file_path", "filepath", "filename", "uri", "url"):
+            if key in unwrapped and unwrapped[key]:
+                v = _unwrap_arg_str(unwrapped[key])
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+        # For shell / command tools, normalize whitespace on the command string
+        for key in ("CommandLine", "command", "cmd"):
+            if key in unwrapped and unwrapped[key]:
+                v = _unwrap_arg_str(unwrapped[key])
+                if isinstance(v, list):
+                    cmd_str = " ".join(str(x) for x in v)
+                else:
+                    cmd_str = str(v)
+                norm = " ".join(cmd_str.split())
+                if norm:
+                    return norm[:240]
+    elif isinstance(unwrapped, str) and unwrapped.strip():
+        return " ".join(unwrapped.split())[:240]
+    return None
+
+
+def analyze_repetitions(
+    turns: List[Dict[str, Any]],
+    min_material_bytes: int = 64,
+) -> Dict[str, Any]:
+    """Stage 2 cross-turn repetition analysis strictly limited to PRD v1.4 F3.3 Layers 1 & 2.
+
+    Layer 1 (repeated_reads): multiple tool_call spans targeting the same path/command.
+    Layer 2 (repeated_materials): identical tool_result content hash appearing >= 2 times in logs.
+    NEVER claims Layer 3 ('re-sent to model') or Layer 4 ('duplicate in single context').
+    """
+    result_bytes_by_parent: Dict[str, int] = {}
+    for turn in turns:
+        for sp in turn.get("spans", []):
+            if sp.get("kind") == SpanKind.TOOL_RESULT and sp.get("evidence_status") == EvidenceStatus.VALID:
+                pid = sp.get("parent_span_id")
+                if pid:
+                    result_bytes_by_parent[pid] = result_bytes_by_parent.get(pid, 0) + int(sp.get("byte_size") or 0)
+
+    reads_index: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    materials_index: Dict[str, List[Dict[str, Any]]] = {}
+
+    for turn in turns:
+        t_idx = int(turn.get("turn_index") or 0)
+        for sp in turn.get("spans", []):
+            if sp.get("evidence_status") != EvidenceStatus.VALID:
+                continue
+            kind = sp.get("kind")
+            payload = sp.get("payload") if isinstance(sp.get("payload"), dict) else {}
+
+            if kind == SpanKind.TOOL_CALL:
+                t_name = str(sp.get("name") or "tool")
+                target = _extract_tool_target(t_name, payload.get("args"))
+                if target:
+                    reads_index.setdefault((t_name, target), []).append({
+                        "span_id": sp["span_id"],
+                        "turn_index": t_idx,
+                        "step_index": int(sp.get("step_index") or 0),
+                        "result_bytes": result_bytes_by_parent.get(sp["span_id"], 0),
+                    })
+            elif kind == SpanKind.TOOL_RESULT:
+                if payload.get("purged"):
+                    continue
+                content = payload.get("content")
+                if not isinstance(content, str):
+                    continue
+                norm = content.strip()
+                norm_bytes = len(norm.encode("utf-8"))
+                if norm_bytes < min_material_bytes:
+                    continue
+                digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
+                preview = " ".join(norm.split())[:120]
+                materials_index.setdefault(digest, []).append({
+                    "span_id": sp["span_id"],
+                    "turn_index": t_idx,
+                    "step_index": int(sp.get("step_index") or 0),
+                    "name": str(sp.get("name") or "tool_result"),
+                    "byte_size": int(sp.get("byte_size") or norm_bytes),
+                    "is_truncated": bool(sp.get("is_truncated")),
+                    "preview": preview,
+                })
+
+    repeated_reads: List[Dict[str, Any]] = []
+    for (t_name, target), items in reads_index.items():
+        if len(items) < 2:
+            continue
+        turn_set = sorted({it["turn_index"] for it in items})
+        repeated_reads.append({
+            "tool_name": t_name,
+            "target": target,
+            "read_count": len(items),
+            "distinct_turns": len(turn_set),
+            "turns": turn_set,
+            "is_cross_turn": len(turn_set) >= 2,
+            "total_result_bytes": sum(it["result_bytes"] for it in items),
+            "span_ids": [it["span_id"] for it in items],
+            "steps": [f"T{it['turn_index']}.S{it['step_index']}" for it in items],
+        })
+    repeated_reads.sort(key=lambda x: (-x["read_count"], -x["total_result_bytes"], x["target"]))
+
+    repeated_materials: List[Dict[str, Any]] = []
+    for digest, items in materials_index.items():
+        if len(items) < 2:
+            continue
+        turn_set = sorted({it["turn_index"] for it in items})
+        repeated_materials.append({
+            "content_hash": digest,
+            "occurrence_count": len(items),
+            "distinct_turns": len(turn_set),
+            "turns": turn_set,
+            "is_cross_turn": len(turn_set) >= 2,
+            "sample_name": items[0]["name"],
+            "single_byte_size": items[0]["byte_size"],
+            "total_logged_bytes": sum(it["byte_size"] for it in items),
+            "has_truncated": any(it["is_truncated"] for it in items),
+            "byte_size_confidence": Confidence.MEASURED,
+            "preview": items[0]["preview"],
+            "span_ids": [it["span_id"] for it in items],
+            "steps": [f"T{it['turn_index']}.S{it['step_index']}" for it in items],
+        })
+    repeated_materials.sort(key=lambda x: (-x["total_logged_bytes"], -x["occurrence_count"]))
+
+    return {
+        "repeated_reads": repeated_reads[:20],
+        "repeated_materials": repeated_materials[:20],
+        "disclaimer": (
+            "仅统计日志层面的「重复读取（相同工具目标）」与「重复材料（相同内容 hash）」，"
+            "不代表模型调用输入中必然存在多份拷贝或净增长等量（宿主可能去重、裁剪或压缩）。"
+        ),
+    }
+
+
 @dataclass
 class SessionRecord:
     session_id: str

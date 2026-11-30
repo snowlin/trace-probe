@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from adapters.antigravity import AntigravityAdapter
 from adapters.base import BaseLogAdapter, read_raw_line_at_offset
+from adapters.codex import CodexAdapter
 from core.exporter import estimate_export_size, export_session_html
 from core.storage import DEFAULT_DB_PATH, TraceStorage
 
@@ -426,13 +427,18 @@ def create_server(
     db_path: Optional[Path] = None,
     agy_roots: Optional[Sequence[Path]] = None,
     agy_files: Optional[Sequence[Path]] = None,
+    codex_roots: Optional[Sequence[Path]] = None,
+    codex_files: Optional[Sequence[Path]] = None,
     poll_interval: float = 2.0,
     initial_scan: bool = True,
 ) -> TraceProbeHTTPServer:
     safe_host = validate_bind_host(host)
     storage = TraceStorage(db_path=db_path or DEFAULT_DB_PATH)
-    agy = AntigravityAdapter(storage=storage, roots=agy_roots, explicit_files=agy_files)
-    app = TraceProbeApp(storage=storage, adapters=[agy], poll_interval=poll_interval)
+    adapters: List[BaseLogAdapter] = [
+        AntigravityAdapter(storage=storage, roots=agy_roots, explicit_files=agy_files),
+        CodexAdapter(storage=storage, roots=codex_roots, explicit_files=codex_files),
+    ]
+    app = TraceProbeApp(storage=storage, adapters=adapters, poll_interval=poll_interval)
     if initial_scan:
         app.scan_once()
     srv = TraceProbeHTTPServer((safe_host, port), app)
@@ -440,12 +446,14 @@ def create_server(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Trace-Probe local observability server (Phase 1)")
+    parser = argparse.ArgumentParser(description="Trace-Probe local observability server")
     parser.add_argument("--host", default="127.0.0.1", help="Loopback bind host (127.0.0.1 only)")
     parser.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765)")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="SQLite DB path")
     parser.add_argument("--agy-root", type=Path, action="append", default=None, help="Custom Antigravity brain root")
-    parser.add_argument("--agy-file", type=Path, action="append", default=None, help="Explicit transcript.jsonl path")
+    parser.add_argument("--agy-file", type=Path, action="append", default=None, help="Explicit Antigravity transcript.jsonl path")
+    parser.add_argument("--codex-root", type=Path, action="append", default=None, help="Custom Codex sessions root")
+    parser.add_argument("--codex-file", type=Path, action="append", default=None, help="Explicit Codex rollout JSONL path")
     parser.add_argument("--poll-interval", type=float, default=2.0, help="Background poll interval seconds (0=off)")
     parser.add_argument("--no-initial-scan", action="store_true", help="Skip synchronous startup scan")
     args = parser.parse_args(argv)
@@ -456,6 +464,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         db_path=args.db,
         agy_roots=args.agy_root,
         agy_files=args.agy_file,
+        codex_roots=args.codex_root,
+        codex_files=args.codex_file,
         poll_interval=args.poll_interval,
         initial_scan=not args.no_initial_scan,
     )

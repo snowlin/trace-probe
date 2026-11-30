@@ -111,7 +111,7 @@
 <body>
 <header>
   <div>
-    <div class="brand">Trace-<span>Probe</span> <span class="muted">Phase 1 · 低干扰旁路可观测面板</span></div>
+    <div class="brand">Trace-<span>Probe</span> <span class="muted">跨端低干扰旁路可观测面板</span></div>
   </div>
   <div class="actions">
     <button class="primary" id="btn-scan">立即增量扫描</button>
@@ -128,6 +128,7 @@
       <select id="filter-source">
         <option value="">全部来源</option>
         <option value="local_agy">Antigravity (local_agy)</option>
+        <option value="local_codex">Codex 桌面版/CLI (local_codex)</option>
       </select>
       <input id="filter-model" type="text" placeholder="按模型筛选 (如 gemini)" />
       <input id="filter-since" type="text" placeholder="起始时间 (如 2026-11-30 13:00)" />
@@ -1117,6 +1118,84 @@
       });
       topCard.appendChild(mTbl);
       pane.appendChild(topCard);
+
+      // F3.3 Cross-Turn Repetition Analysis (Layers 1 & 2: Repeated Reads & Repeated Materials)
+      const rep = analysis.repetition || { repeated_reads: [], repeated_materials: [], disclaimer: "" };
+      const repCard = el("div", "card");
+      repCard.appendChild(el("h3", "", "F3.3 跨轮次重复读取 / 重复材料分析（日志层面统计）"));
+      repCard.appendChild(el("div", "muted", rep.disclaimer || ""));
+
+      const rReads = rep.repeated_reads || [];
+      const rMats = rep.repeated_materials || [];
+      if (rReads.length === 0 && rMats.length === 0) {
+        repCard.appendChild(el("div", "muted", "当前会话未检测到重复读取（相同目标）或重复材料（相同内容 hash >= 64B）。"));
+      } else {
+        if (rReads.length > 0) {
+          repCard.appendChild(el("div", "modal-sec-title", "1. 重复读取（按工具调用目标统计，共 " + rReads.length + " 项）"));
+          const rrTbl = el("table");
+          const rrH = el("tr");
+          ["工具", "目标路径/命令", "次数", "涉及轮次", "累计返回字节 (measured)", "定位"].forEach(function(h) {
+            rrH.appendChild(el("th", "", h));
+          });
+          rrTbl.appendChild(rrH);
+          rReads.forEach(function(item) {
+            const tr = el("tr");
+            tr.appendChild(el("td", "", item.tool_name));
+            tr.appendChild(el("td", "", item.target));
+            const tdCnt = el("td");
+            tdCnt.appendChild(el("span", "badge " + (item.is_cross_turn ? "b-partial" : "b-tool"), item.read_count + " 次" + (item.is_cross_turn ? " (跨轮)" : "")));
+            tr.appendChild(tdCnt);
+            tr.appendChild(el("td", "", item.turns.map(function(t) { return "T" + t; }).join(", ")));
+            tr.appendChild(el("td", "", fmtBytes(item.total_result_bytes)));
+            const tdLoc = el("td");
+            const locGrp = el("div", "btn-group");
+            (item.span_ids || []).slice(0, 4).forEach(function(sid, idx) {
+              const b = el("button", "sm", (item.steps && item.steps[idx]) || ("#" + (idx + 1)));
+              b.addEventListener("click", function() { locateSpan(sid); });
+              locGrp.appendChild(b);
+            });
+            tdLoc.appendChild(locGrp);
+            tr.appendChild(tdLoc);
+            rrTbl.appendChild(tr);
+          });
+          repCard.appendChild(rrTbl);
+        }
+
+        if (rMats.length > 0) {
+          const matTitle = el("div", "modal-sec-title", "2. 重复材料（按日志内容 SHA-256 hash 统计，共 " + rMats.length + " 项）");
+          matTitle.style.marginTop = "10px";
+          repCard.appendChild(matTitle);
+          const rmTbl = el("table");
+          const rmH = el("tr");
+          ["内容 Hash", "来源工具", "出现次数", "涉及轮次", "单次/累计日志字节", "内容预览", "定位"].forEach(function(h) {
+            rmH.appendChild(el("th", "", h));
+          });
+          rmTbl.appendChild(rmH);
+          rMats.forEach(function(item) {
+            const tr = el("tr");
+            tr.appendChild(el("td", "", item.content_hash));
+            tr.appendChild(el("td", "", item.sample_name));
+            const tdCnt = el("td");
+            tdCnt.appendChild(el("span", "badge " + (item.is_cross_turn ? "b-partial" : "b-tool"), item.occurrence_count + " 次" + (item.is_cross_turn ? " (跨轮)" : "")));
+            tr.appendChild(tdCnt);
+            tr.appendChild(el("td", "", item.turns.map(function(t) { return "T" + t; }).join(", ")));
+            tr.appendChild(el("td", "", fmtBytes(item.single_byte_size) + " / " + fmtBytes(item.total_logged_bytes)));
+            tr.appendChild(el("td", "muted", oneLinePreview(item.preview, 80)));
+            const tdLoc = el("td");
+            const locGrp = el("div", "btn-group");
+            (item.span_ids || []).slice(0, 4).forEach(function(sid, idx) {
+              const b = el("button", "sm", (item.steps && item.steps[idx]) || ("#" + (idx + 1)));
+              b.addEventListener("click", function() { locateSpan(sid); });
+              locGrp.appendChild(b);
+            });
+            tdLoc.appendChild(locGrp);
+            tr.appendChild(tdLoc);
+            rmTbl.appendChild(tr);
+          });
+          repCard.appendChild(rmTbl);
+        }
+      }
+      pane.appendChild(repCard);
 
       // F3.2 Call Chain Waterfall
       const wfCard = el("div", "card");

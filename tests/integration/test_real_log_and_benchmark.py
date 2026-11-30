@@ -168,10 +168,11 @@ class TestRealLogAndBenchmark(unittest.TestCase):
                 self.assertGreaterEqual(upd["byte_size"], before_b)
                 hydrated_msg = f"step={sp['step_index']} {before_b}B->{upd['byte_size']}B"
 
-            # Verify redacted HTML snapshot export
+            # Verify redacted HTML snapshot export (check template script outside untrusted JSON data block)
             html_doc, meta = export_session_html(detail, redact=True)
             self.assertGreater(meta["html_bytes"], 5000)
-            self.assertNotIn("innerHTML", html_doc)
+            template_only = html_doc.split('<script id="trace-probe-data"', 1)[0] + html_doc.split("</script>", 1)[1]
+            self.assertNotIn("innerHTML", template_only)
 
             ratio_str = f"{s['cache_hit_ratio']*100:.1f}%" if s["cache_hit_ratio"] is not None else "unavailable"
             print(
