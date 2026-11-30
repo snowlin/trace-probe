@@ -199,7 +199,7 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
   console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
 }
 
-async function testInterceptorToBridgeEndToEndWithRequestObject() {
+async function testInterceptorToBridgeEndToEndWithRequestObject({ opaque = false, lateBridge = false } = {}) {
   const fs = require("node:fs");
   const vm = require("node:vm");
   const path = require("node:path");
@@ -214,6 +214,7 @@ async function testInterceptorToBridgeEndToEndWithRequestObject() {
 
   const windowObj = {
     location: { href: "https://chatgpt.com/c/conv_req_1", origin: "https://chatgpt.com", pathname: "/c/conv_req_1" },
+    origin: opaque ? "null" : "https://chatgpt.com",
     self: null,
     top: {}, // simulate iframe (self !== top)
     document: { title: "ChatGPT" },
@@ -221,9 +222,12 @@ async function testInterceptorToBridgeEndToEndWithRequestObject() {
       if (type === "message") listeners.push(fn);
     },
     postMessage(data, targetOrigin) {
-      for (const fn of listeners) {
-        fn({ source: windowObj, origin: targetOrigin === "*" ? "https://chatgpt.com" : targetOrigin, data });
-      }
+      if (targetOrigin !== "*" && targetOrigin !== windowObj.origin) return;
+      setTimeout(() => {
+        for (const fn of listeners) {
+          fn({ source: windowObj, origin: windowObj.origin, data });
+        }
+      }, 0);
     },
     fetch: async function(_input, _init) {
       return new Response(
@@ -274,9 +278,16 @@ async function testInterceptorToBridgeEndToEndWithRequestObject() {
   vm.createContext(sandbox);
 
   const extDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../extension");
-  vm.runInContext(fs.readFileSync(path.join(extDir, "bridge.js"), "utf8"), sandbox);
+  const injectBridge = () => vm.runInContext(fs.readFileSync(path.join(extDir, "bridge.js"), "utf8"), sandbox);
+  if (!lateBridge) injectBridge();
   vm.runInContext(fs.readFileSync(path.join(extDir, "stream_core.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(extDir, "interceptor.js"), "utf8"), sandbox);
+
+  if (lateBridge) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    injectBridge();
+  }
+  injectBridge(); // Static injection and recovery must share one listener.
 
   const req = new Request("https://chatgpt.com/backend-api/f/conversation", {
     method: "POST",
@@ -291,10 +302,12 @@ async function testInterceptorToBridgeEndToEndWithRequestObject() {
 
   const hookMsg = sentMessages.find((m) => m.type === "tp_hook_ready");
   assert.ok(hookMsg, "Expected tp_hook_ready message");
+  assert.equal(sentMessages.filter((m) => m.type === "tp_hook_ready").length, 1);
   assert.equal(hookMsg.is_iframe, true);
 
   const traceMsg = sentMessages.find((m) => m.type === "tp_trace_event");
   assert.ok(traceMsg, "Expected tp_trace_event message");
+  assert.equal(sentMessages.filter((m) => m.type === "tp_trace_event").length, 1);
   assert.equal(traceMsg.event.source_type, "web_chatgpt");
   assert.equal(traceMsg.event.user_input, "Prompt inside Request");
   assert.equal(traceMsg.event.assistant_output, "Captured via Request object");
@@ -306,5 +319,6 @@ async function testInterceptorToBridgeEndToEndWithRequestObject() {
 await testBranch2ErrorIsolation();
 await testRealLongStream30MBBackpressureCancel();
 await testEvidenceDrivenNoiseFilterAndSseParser();
+await testInterceptorToBridgeEndToEndWithRequestObject({ opaque: true, lateBridge: true });
 await testInterceptorToBridgeEndToEndWithRequestObject();
 console.log("ALL EXTENSION STREAM TESTS PASSED");

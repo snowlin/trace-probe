@@ -12,8 +12,6 @@
 (function() {
   "use strict";
   if (window.__traceProbeInstalled) return;
-  window.__traceProbeInstalled = true;
-
   const core = window.__TraceProbeStreamCore;
   if (!core) return;
 
@@ -57,8 +55,7 @@
 
   function postToBridge(payload) {
     try {
-      const origin = window.location.origin;
-      const targetOrigin = origin && origin !== "null" ? origin : "*";
+      const targetOrigin = window.origin === "null" ? "*" : window.origin;
       window.postMessage(
         Object.assign({ __trace_probe_v1__: true }, payload),
         targetOrigin
@@ -66,21 +63,14 @@
     } catch (_e) {}
   }
 
-  // Notify ISOLATED bridge after current tick so bridge.js listener is registered
-  setTimeout(function() {
-    let isIframe = false;
-    try {
-      isIframe = window.self !== window.top;
-    } catch (_e) {
-      isIframe = true;
-    }
+  function announceHook() {
     postToBridge({
       kind: "metric_hook_ready",
-      origin: window.location.origin || "",
-      is_iframe: isIframe,
+      origin: window.location.origin,
+      is_iframe: window.self !== window.top,
       ready_state: document.readyState || ""
     });
-  }, 0);
+  }
 
   function buildSessionId(sourceType, extractedConvId) {
     if (extractedConvId) {
@@ -321,4 +311,13 @@
       return origSend.apply(this, arguments);
     };
   }
+
+  window.__traceProbeInstalled = true;
+  window.addEventListener("message", function(event) {
+    if (event.source === window && event.origin === window.origin &&
+        event.data === "__trace_probe_bridge_ready__") {
+      announceHook();
+    }
+  });
+  announceHook();
 })();

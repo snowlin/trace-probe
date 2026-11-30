@@ -6,6 +6,10 @@
 (function() {
   "use strict";
 
+  if (globalThis.__traceProbeBridgeInstalled) return;
+  globalThis.__traceProbeBridgeInstalled = true;
+  let hookReported = false;
+
   const MAX_BRIDGE_PAYLOAD_BYTES = 600 * 1024;
   const ALLOWED_EVENT_KEYS = new Set([
     "source_type", "session_id", "request_id", "turn_index", "url", "title",
@@ -31,8 +35,7 @@
   window.addEventListener("message", function(event) {
     try {
       if (event.source !== window) return;
-      const winOrigin = window.location.origin;
-      if (winOrigin !== "null" && event.origin !== winOrigin) return;
+      if (event.origin !== window.origin) return;
       const data = event.data;
       if (!data || typeof data !== "object" || data.__trace_probe_v1__ !== true) return;
 
@@ -40,6 +43,8 @@
       if (serialized.length > MAX_BRIDGE_PAYLOAD_BYTES) return;
 
       if (data.kind === "metric_hook_ready") {
+        if (hookReported) return;
+        hookReported = true;
         chrome.runtime.sendMessage({
           type: "tp_hook_ready",
           origin: typeof data.origin === "string" ? data.origin.slice(0, 128) : "",
@@ -70,4 +75,6 @@
       // Silently ignore extension reload / invalidated context
     }
   });
+
+  window.postMessage("__trace_probe_bridge_ready__", window.origin === "null" ? "*" : window.origin);
 })();
