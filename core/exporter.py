@@ -140,6 +140,17 @@ def export_session_html(
     return (suffix ? s + suffix : s) + (conf === "estimated" ? " (估算)" : "");
   }}
 
+  function fmtTime(isoStr) {{
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr);
+    const pad = function(n) {{ return String(n).padStart(2, "0"); }};
+    return (
+      d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+    );
+  }}
+
   function confBadge(conf) {{
     const c = conf || "unavailable";
     const label = c === "measured" ? "实测 measured" : (c === "estimated" ? "估算 estimated" : "数据源未提供");
@@ -161,7 +172,7 @@ def export_session_html(
   headCard.appendChild(el("h1", "", session.title || session.session_id || "Untitled Session"));
   headCard.appendChild(el("div", "muted",
     "Session: " + (session.session_id || "") + " | Source: " + (session.source_type || "") +
-    " | Model: " + (session.model || "数据源未提供") + " | Exported: " + envelope.exported_at
+    " | Model: " + (session.model || "数据源未提供") + " | Exported: " + fmtTime(envelope.exported_at)
   ));
   const grid = el("div", "meta-grid");
   const fields = (session.capability_profile && session.capability_profile.fields) || {{}};

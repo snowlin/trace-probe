@@ -89,7 +89,7 @@
         <option value="local_agy">Antigravity (local_agy)</option>
       </select>
       <input id="filter-model" type="text" placeholder="按模型筛选 (如 gemini)" />
-      <input id="filter-since" type="text" placeholder="起始时间 ISO (如 2026-11-30)" />
+      <input id="filter-since" type="text" placeholder="起始时间 (如 2026-11-30 13:00)" />
       <button id="btn-filter">应用筛选</button>
     </div>
     <div id="session-list"></div>
@@ -151,6 +151,28 @@
     return n + " B";
   }
 
+  function fmtTime(isoStr) {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr);
+    const pad = function(n) { return String(n).padStart(2, "0"); };
+    return (
+      d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+    );
+  }
+
+  function localFilterToUtcIso(raw) {
+    if (!raw) return "";
+    const s = raw.trim();
+    if (!s) return "";
+    if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) return s;
+    const normalized = /^\d{4}-\d{2}-\d{2}$/.test(s) ? (s + "T00:00:00") : s.replace(" ", "T");
+    const d = new Date(normalized);
+    if (Number.isNaN(d.getTime())) return s;
+    return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
   async function apiJson(url, opts) {
     const res = await fetch(url, opts);
     const data = await res.json();
@@ -191,7 +213,7 @@
     const params = new URLSearchParams();
     const src = document.getElementById("filter-source").value;
     const mod = document.getElementById("filter-model").value.trim();
-    const since = document.getElementById("filter-since").value.trim();
+    const since = localFilterToUtcIso(document.getElementById("filter-since").value);
     if (src) params.set("source_type", src);
     if (mod) params.set("model", mod);
     if (since) params.set("since", since);
@@ -216,10 +238,12 @@
           "Model: " + (s.model || "数据源未提供") +
           " | Turns: " + s.turn_count + " | Calls: " + s.model_call_count
         ));
-        item.appendChild(el("div", "muted",
+        const metaLine = el("div", "muted",
           "累计输入: " + (s.total_input_tokens !== null ? s.total_input_tokens.toLocaleString() : "数据源未提供") +
-          " | " + (s.updated_at || "")
-        ));
+          (s.updated_at ? (" | " + fmtTime(s.updated_at)) : "")
+        );
+        if (s.updated_at) metaLine.title = "UTC: " + s.updated_at;
+        item.appendChild(metaLine);
         item.addEventListener("click", function() {
           currentSessionId = s.session_id;
           loadSessions();
@@ -393,9 +417,12 @@
       const topRow = el("div", "span-head");
       const titleBox = el("div");
       titleBox.appendChild(el("h2", "", s.title || s.session_id));
-      titleBox.appendChild(el("div", "muted",
-        s.session_id + " · " + s.source_type + " · Model: " + (s.model || "数据源未提供")
-      ));
+      const subMeta = el("div", "muted",
+        s.session_id + " · " + s.source_type + " · Model: " + (s.model || "数据源未提供") +
+        (s.updated_at ? (" · 更新于 " + fmtTime(s.updated_at)) : "")
+      );
+      if (s.updated_at) subMeta.title = "UTC: " + s.updated_at;
+      titleBox.appendChild(subMeta);
       topRow.appendChild(titleBox);
       const actBox = el("div", "actions");
       const btnExp = el("button", "primary", "导出脱敏 HTML 快照");
@@ -532,9 +559,12 @@
           const sh = el("div", "span-head");
           const left = el("div");
           left.appendChild(el("strong", "", "[" + sp.kind + "] " + (sp.name || "") + " "));
-          left.appendChild(el("span", "muted",
-            "step=" + sp.step_index + " · " + fmtBytes(sp.byte_size) + " · " + sp.status
-          ));
+          const spMeta = el("span", "muted",
+            "step=" + sp.step_index + " · " + fmtBytes(sp.byte_size) + " · " + sp.status +
+            (sp.created_at ? (" · " + fmtTime(sp.created_at)) : "")
+          );
+          if (sp.created_at) spMeta.title = "UTC: " + sp.created_at;
+          left.appendChild(spMeta);
           if (sp.is_truncated) left.appendChild(el("span", "badge b-partial", "部分内容"));
           if (sp.confidence) left.appendChild(confBadge(sp.confidence));
           if (sp.evidence_status === "stale_source") left.appendChild(el("span", "badge b-stale", "证据已失效"));
