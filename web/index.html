@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Trace-Probe | AI Agent 链路可观测探针</title>
+<style>
+  :root {
+    --bg: #0b1120; --panel: #111827; --card: #1e293b; --border: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+    --measured: #22c55e; --estimated: #f59e0b; --unavailable: #94a3b8; --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  .brand { font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }
+  .brand span { color: var(--accent); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, input, select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #0369a1; border-color: #0284c7; }
+  button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  .stats-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 10px 18px; background: #0f172a; border-bottom: 1px solid var(--border); }
+  .stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .stat-label { font-size: 11px; color: var(--muted); }
+  .stat-val { font-size: 16px; font-weight: 600; margin-top: 2px; }
+  .layout { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 135px); }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  aside { border-right: 1px solid var(--border); background: var(--panel); padding: 12px; overflow-y: auto; max-height: calc(100vh - 135px); }
+  main { padding: 16px 20px; overflow-y: auto; max-height: calc(100vh - 135px); }
+  .filters { display: grid; gap: 6px; margin-bottom: 10px; }
+  .session-item { padding: 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; cursor: pointer; background: #0f172a; }
+  .session-item.active { border-color: var(--accent); background: #16243b; }
+  .session-title { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  .card h2, .card h3 { margin: 0 0 10px 0; font-size: 14px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; margin-right: 4px; }
+  .b-measured { background: rgba(34,197,94,0.16); color: #86efac; }
+  .b-estimated { background: rgba(245,158,11,0.16); color: #fcd34d; font-style: italic; }
+  .b-unavailable { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+  .b-stale { background: rgba(239,68,68,0.2); color: #fca5a5; }
+  .b-partial { background: rgba(245,158,11,0.22); color: #fde68a; }
+  .alert { border: 1px solid var(--estimated); background: rgba(245,158,11,0.1); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
+  .alert.danger { border-color: var(--danger); background: rgba(239,68,68,0.12); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); }
+  .turn-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; background: #0f172a; }
+  .call-group { border: 1px dashed #475569; border-radius: 6px; padding: 8px; margin: 8px 0; background: rgba(30,41,59,0.45); }
+  .span-row { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 6px 0; background: #162033; border-radius: 0 6px 6px 0; }
+  .span-row.kind-model_call { border-left-color: #a78bfa; }
+  .span-row.kind-tool_result { border-left-color: #f59e0b; }
+  .span-row.kind-thinking { border-left-color: #64748b; }
+  .span-row.kind-user { border-left-color: #22c55e; }
+  .span-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+  pre { margin: 6px 0 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: #090f1d; padding: 8px; border-radius: 6px; max-height: 280px; overflow: auto; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .modal-bg.open { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; max-width: 860px; width: 100%; max-height: 85vh; overflow: auto; padding: 16px; }
+  .chart-wrap { overflow-x: auto; padding: 6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">Trace-<span>Probe</span> <span class="muted">Phase 1 · 低干扰旁路可观测面板</span></div>
+  </div>
+  <div class="actions">
+    <button class="primary" id="btn-scan">立即增量扫描</button>
+    <button id="btn-rescan">全量重扫</button>
+    <button id="btn-purge">清理超大材料 (&gt;100KB)</button>
+  </div>
+</header>
+
+<section class="stats-bar" id="stats-bar"></section>
+
+<div class="layout">
+  <aside>
+    <div class="filters">
+      <select id="filter-source">
+        <option value="">全部来源</option>
+        <option value="local_agy">Antigravity (local_agy)</option>
+      </select>
+      <input id="filter-model" type="text" placeholder="按模型筛选 (如 gemini)" />
+      <input id="filter-since" type="text" placeholder="起始时间 ISO (如 2026-11-30)" />
+      <button id="btn-filter">应用筛选</button>
+    </div>
+    <div id="session-list"></div>
+  </aside>
+  <main id="detail-pane">
+    <div class="card muted">请从左侧选择一个会话查看能力边界、上下文变化与链路瀑布流。</div>
+  </main>
+</div>
+
+<div class="modal-bg" id="source-modal">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <strong id="modal-title">原始日志溯源</strong>
+      <button id="modal-close">关闭</button>
+    </div>
+    <div class="muted" id="modal-meta"></div>
+    <pre id="modal-body"></pre>
+  </div>
+</div>
+
+<script>
+(function() {
+  "use strict";
+
+  let currentSessionId = null;
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function confBadge(conf) {
+    const c = conf || "unavailable";
+    const map = {
+      measured: ["b-measured", "实测 measured"],
+      estimated: ["b-estimated", "估算 estimated"],
+      unavailable: ["b-unavailable", "数据源未提供"]
+    };
+    const pair = map[c] || map.unavailable;
+    return el("span", "badge " + pair[0], pair[1]);
+  }
+
+  function fmtMetric(val, conf, suffix) {
+    if (val === null || val === undefined || conf === "unavailable") return "数据源未提供";
+    const text = typeof val === "number" ? val.toLocaleString() : String(val);
+    return text + (suffix || "") + (conf === "estimated" ? " (估算)" : "");
+  }
+
+  function fmtBytes(n) {
+    if (n === null || n === undefined) return "数据源未提供";
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+    return n + " B";
+  }
+
+  async function apiJson(url, opts) {
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    return data;
+  }
+
+  async function loadOverview() {
+    const bar = document.getElementById("stats-bar");
+    clear(bar);
+    try {
+      const data = await apiJson("/api/overview");
+      const m = data.runtime_metrics || {};
+      const cards = [
+        ["实时运行 · 已采集会话", String(m.session_count || 0), "measured"],
+        ["实时运行 · Turn / Span", (m.turn_count || 0) + " / " + (m.span_count || 0), "measured"],
+        ["实时运行 · 平均 TTFT", m.avg_ttft_ms !== null ? (m.avg_ttft_ms + " ms") : "数据源未提供", m.avg_ttft_confidence],
+        ["实时运行 · 聚合缓存命中率", m.aggregate_cache_hit_ratio !== null ? ((m.aggregate_cache_hit_ratio * 100).toFixed(1) + "%") : "数据源未提供", m.aggregate_cache_confidence],
+        ["存储 · SQLite 体积", fmtBytes(m.db_size_bytes) + (m.db_size_warn ? " [建议清理]" : ""), "measured"],
+        ["扫描异常 / 失效证据", (m.scan_error_count || 0) + " 异常 / " + (m.stale_session_count || 0) + " 失效", "measured"]
+      ];
+      cards.forEach(function(item) {
+        const box = el("div", "stat-card");
+        box.appendChild(el("div", "stat-label", item[0]));
+        const val = el("div", "stat-val", item[1]);
+        box.appendChild(val);
+        box.appendChild(confBadge(item[2]));
+        bar.appendChild(box);
+      });
+    } catch (e) {
+      bar.appendChild(el("div", "muted", "概览加载失败: " + e.message));
+    }
+  }
+
+  async function loadSessions() {
+    const listEl = document.getElementById("session-list");
+    clear(listEl);
+    const params = new URLSearchParams();
+    const src = document.getElementById("filter-source").value;
+    const mod = document.getElementById("filter-model").value.trim();
+    const since = document.getElementById("filter-since").value.trim();
+    if (src) params.set("source_type", src);
+    if (mod) params.set("model", mod);
+    if (since) params.set("since", since);
+
+    try {
+      const data = await apiJson("/api/sessions?" + params.toString());
+      const sessions = data.sessions || [];
+      if (sessions.length === 0) {
+        listEl.appendChild(el("div", "muted", "暂无匹配会话。点击上方「立即增量扫描」采集本机日志。"));
+        return;
+      }
+      sessions.forEach(function(s) {
+        const item = el("div", "session-item" + (s.session_id === currentSessionId ? " active" : ""));
+        item.appendChild(el("div", "session-title", s.title || s.session_id));
+        const badges = el("div");
+        badges.appendChild(el("span", "badge b-measured", s.source_type));
+        if (s.evidence_status === "stale_source") {
+          badges.appendChild(el("span", "badge b-stale", "原始证据已变动"));
+        }
+        item.appendChild(badges);
+        item.appendChild(el("div", "muted",
+          "Model: " + (s.model || "数据源未提供") +
+          " | Turns: " + s.turn_count + " | Calls: " + s.model_call_count
+        ));
+        item.appendChild(el("div", "muted",
+          "累计输入: " + (s.total_input_tokens !== null ? s.total_input_tokens.toLocaleString() : "数据源未提供") +
+          " | " + (s.updated_at || "")
+        ));
+        item.addEventListener("click", function() {
+          currentSessionId = s.session_id;
+          loadSessions();
+          loadSessionDetail(s.session_id);
+        });
+        listEl.appendChild(item);
+      });
+      if (!currentSessionId && sessions.length > 0) {
+        currentSessionId = sessions[0].session_id;
+        loadSessionDetail(currentSessionId);
+      }
+    } catch (e) {
+      listEl.appendChild(el("div", "muted", "会话列表加载失败: " + e.message));
+    }
+  }
+
+  function renderModelCallChart(series) {
+    const wrap = el("div", "chart-wrap");
+    if (!series || series.length === 0) {
+      wrap.appendChild(el("div", "muted", "该会话暂无 model_call 计量点。"));
+      return wrap;
+    }
+    const validInputs = series.map(function(p) { return p.input_tokens || 0; });
+    const maxIn = Math.max.apply(null, validInputs.concat([1]));
+    const w = Math.max(560, series.length * 72);
+    const h = 190;
+    const padL = 56, padR = 46, padT = 18, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(h));
+
+    function svgEl(name, attrs, text) {
+      const n = document.createElementNS(svgNS, name);
+      Object.keys(attrs).forEach(function(k) { n.setAttribute(k, String(attrs[k])); });
+      if (text !== undefined) n.textContent = String(text);
+      return n;
+    }
+
+    // Axes
+    svg.appendChild(svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "#475569" }));
+    svg.appendChild(svgEl("line", { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, stroke: "#475569" }));
+    svg.appendChild(svgEl("text", { x: 4, y: padT + 10, fill: "#94a3b8", "font-size": "10" }, maxIn.toLocaleString()));
+    svg.appendChild(svgEl("text", { x: 4, y: padT + plotH, fill: "#94a3b8", "font-size": "10" }, "0"));
+    svg.appendChild(svgEl("text", { x: padL + plotW + 4, y: padT + 10, fill: "#22c55e", "font-size": "10" }, "100%"));
+
+    const xStep = series.length > 1 ? plotW / (series.length - 1) : 0;
+    const inPts = [];
+    const cachePts = [];
+
+    series.forEach(function(pt, i) {
+      const x = series.length === 1 ? (padL + plotW / 2) : (padL + i * xStep);
+      if (pt.input_tokens !== null && pt.input_tokens !== undefined) {
+        const yIn = padT + plotH - (pt.input_tokens / maxIn) * plotH;
+        inPts.push(x.toFixed(1) + "," + yIn.toFixed(1));
+        svg.appendChild(svgEl("circle", { cx: x.toFixed(1), cy: yIn.toFixed(1), r: 4, fill: "#38bdf8" }));
+      }
+      if (pt.cache_hit_ratio !== null && pt.cache_hit_ratio !== undefined) {
+        const yC = padT + plotH - pt.cache_hit_ratio * plotH;
+        cachePts.push(x.toFixed(1) + "," + yC.toFixed(1));
+        svg.appendChild(svgEl("circle", { cx: x.toFixed(1), cy: yC.toFixed(1), r: 3.5, fill: "#22c55e" }));
+      }
+      svg.appendChild(svgEl("text", {
+        x: x.toFixed(1),
+        y: padT + plotH + 14,
+        fill: "#94a3b8",
+        "font-size": "10",
+        "text-anchor": "middle"
+      }, pt.label));
+    });
+
+    if (inPts.length >= 2) {
+      svg.appendChild(svgEl("polyline", { points: inPts.join(" "), fill: "none", stroke: "#38bdf8", "stroke-width": 2 }));
+    }
+    if (cachePts.length >= 2) {
+      svg.appendChild(svgEl("polyline", { points: cachePts.join(" "), fill: "none", stroke: "#22c55e", "stroke-width": 1.8, "stroke-dasharray": "4,3" }));
+    }
+    wrap.appendChild(svg);
+    wrap.appendChild(el("div", "muted", "蓝色实线：单次 model_call 输入上下文 Token（左轴） · 绿色虚线：缓存命中率 %（右轴）"));
+    return wrap;
+  }
+
+  async function openSourceModal(spanId) {
+    const modal = document.getElementById("source-modal");
+    const meta = document.getElementById("modal-meta");
+    const body = document.getElementById("modal-body");
+    meta.textContent = "加载中...";
+    body.textContent = "";
+    modal.classList.add("open");
+    try {
+      const data = await apiJson("/api/spans/" + encodeURIComponent(spanId) + "/source");
+      meta.textContent = "文件: " + data.source_file + " | offset=" + data.source_offset +
+        " | line=" + data.source_line + " | 证据状态=" + data.evidence_status;
+      body.textContent = data.available ? data.raw_line : "原始日志文件已不存在或偏移不可读取。";
+    } catch (e) {
+      meta.textContent = "读取失败: " + e.message;
+    }
+  }
+
+  async function hydrateSpan(spanId) {
+    try {
+      await apiJson("/api/spans/" + encodeURIComponent(spanId) + "/hydrate", { method: "POST" });
+      if (currentSessionId) await loadSessionDetail(currentSessionId);
+    } catch (e) {
+      alert("懒加载完整内容失败: " + e.message);
+    }
+  }
+
+  async function triggerExport(sessionId) {
+    try {
+      const est = await apiJson("/api/sessions/" + encodeURIComponent(sessionId) + "/export-estimate?redact=1");
+      let summary = "0";
+      if (est.exceeds_warn_threshold) {
+        const useSummary = confirm(
+          est.recommendation + " (预估 " + fmtBytes(est.estimated_bytes) + ")\n点击「确定」导出摘要版，点击「取消」导出完整版。"
+        );
+        summary = useSummary ? "1" : "0";
+      }
+      const proceed = confirm(
+        "安全提醒（F4.1）：导出快照将自动脱敏已知格式凭证与本地化 PII，但无法识别工具参数中的业务敏感数据。\n" +
+        "预估体积：" + fmtBytes(est.estimated_bytes) + "。确认导出离线 HTML 快照？"
+      );
+      if (!proceed) return;
+      window.location.href = "/api/sessions/" + encodeURIComponent(sessionId) + "/export?redact=1&summary=" + summary;
+    } catch (e) {
+      alert("导出预估失败: " + e.message);
+    }
+  }
+
+  async function triggerDeleteSession(sessionId) {
+    const ok = confirm(
+      "删除说明（F5）：仅删除本地 SQLite 采集副本，不会修改宿主原始日志文件，且保留扫描进度（正常轮询不会重复导入）。\n是否继续删除？"
+    );
+    if (!ok) return;
+    const doVacuum = confirm("是否同时执行 SQLite VACUUM 以真正回收磁盘空间？\n（不执行则仅删除记录，数据库文件体积不会立即缩小）");
+    try {
+      const res = await apiJson("/api/sessions/" + encodeURIComponent(sessionId) + "?vacuum=" + (doVacuum ? "1" : "0"), { method: "DELETE" });
+      alert(res.note || "已删除");
+      currentSessionId = null;
+      await loadOverview();
+      await loadSessions();
+      clear(document.getElementById("detail-pane"));
+    } catch (e) {
+      alert("删除失败: " + e.message);
+    }
+  }
+
+  async function loadSessionDetail(sessionId) {
+    const pane = document.getElementById("detail-pane");
+    clear(pane);
+    pane.appendChild(el("div", "card muted", "加载会话详情..."));
+    try {
+      const data = await apiJson("/api/sessions/" + encodeURIComponent(sessionId));
+      clear(pane);
+      const s = data.session;
+      const turns = data.turns || [];
+      const analysis = data.analysis || {};
+      const fields = (s.capability_profile && s.capability_profile.fields) || {};
+
+      // Stale source warning (Section 7)
+      if (s.evidence_status === "stale_source") {
+        pane.appendChild(el("div", "alert danger",
+          "原始证据生命周期告警：该会话对应的原始日志文件已被删除、截断或改写，已入库记录的原始证据可能已不可核验。"
+        ));
+      }
+
+      // Header card
+      const head = el("div", "card");
+      const topRow = el("div", "span-head");
+      const titleBox = el("div");
+      titleBox.appendChild(el("h2", "", s.title || s.session_id));
+      titleBox.appendChild(el("div", "muted",
+        s.session_id + " · " + s.source_type + " · Model: " + (s.model || "数据源未提供")
+      ));
+      topRow.appendChild(titleBox);
+      const actBox = el("div", "actions");
+      const btnExp = el("button", "primary", "导出脱敏 HTML 快照");
+      btnExp.addEventListener("click", function() { triggerExport(s.session_id); });
+      const btnDel = el("button", "danger", "删除本地副本");
+      btnDel.addEventListener("click", function() { triggerDeleteSession(s.session_id); });
+      actBox.appendChild(btnExp);
+      actBox.appendChild(btnDel);
+      topRow.appendChild(actBox);
+      head.appendChild(topRow);
+
+      const kpiGrid = el("div", "kpi-grid");
+      const kpis = [
+        ["累计输入 Token（成本口径）", fmtMetric(s.total_input_tokens, fields.input_tokens), fields.input_tokens],
+        ["单次峰值上下文 Token", fmtMetric(s.peak_context_tokens, fields.input_tokens), fields.input_tokens],
+        ["累计缓存读取 Token", fmtMetric(s.total_cached_tokens, fields.cache_read_tokens), fields.cache_read_tokens],
+        ["累计输出 Token", fmtMetric(s.total_output_tokens, fields.output_tokens), fields.output_tokens],
+        ["会话缓存命中率", s.cache_hit_ratio !== null ? ((s.cache_hit_ratio * 100).toFixed(1) + "%") : "数据源未提供", s.cache_hit_ratio !== null ? fields.cache_hit_ratio : "unavailable"]
+      ];
+      kpis.forEach(function(k) {
+        const box = el("div", "stat-card");
+        box.appendChild(el("div", "stat-label", k[0]));
+        box.appendChild(el("div", "stat-val", k[1]));
+        box.appendChild(confBadge(k[2]));
+        kpiGrid.appendChild(box);
+      });
+      head.appendChild(kpiGrid);
+      pane.appendChild(head);
+
+      // F3.0 Capability Profile
+      const capCard = el("div", "card");
+      capCard.appendChild(el("h3", "", "F3.0 数据源能力边界声明 (" + ((s.capability_profile && s.capability_profile.adapter_label) || s.source_type) + ")"));
+      if (s.capability_profile && s.capability_profile.notes) {
+        capCard.appendChild(el("div", "muted", s.capability_profile.notes));
+      }
+      const capTbl = el("table");
+      const capH = el("tr");
+      capH.appendChild(el("th", "", "计量/信息字段"));
+      capH.appendChild(el("th", "", "可信度默认级别"));
+      capTbl.appendChild(capH);
+      Object.keys(fields).forEach(function(fn) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", fn));
+        const td = el("td");
+        td.appendChild(confBadge(fields[fn]));
+        tr.appendChild(td);
+        capTbl.appendChild(tr);
+      });
+      capCard.appendChild(capTbl);
+      pane.appendChild(capCard);
+
+      // F3.3 Model Call Curve + F3.4 Cache Cliff Signals
+      const ctxCard = el("div", "card");
+      ctxCard.appendChild(el("h3", "", "F3.3 上下文变化分析（Model Call 粒度）与 F3.4 Cache Cliff 信号"));
+      ctxCard.appendChild(renderModelCallChart(analysis.model_call_series || []));
+      if (analysis.cache_cliffs && analysis.cache_cliffs.length > 0) {
+        analysis.cache_cliffs.forEach(function(cf) {
+          const box = el("div", "alert",
+            "[信号] " + cf.from_label + " (" + (cf.prev_ratio * 100).toFixed(1) + "%) -> " +
+            cf.to_label + " (" + (cf.curr_ratio * 100).toFixed(1) + "%)，下降 " + cf.drop_pp + "pp。" + cf.signal_note
+          );
+          ctxCard.appendChild(box);
+        });
+      } else {
+        ctxCard.appendChild(el("div", "muted", "未检测到满足阈值（下降 > 20pp 且降后 < 80%）的可比 Cache Cliff 信号。"));
+      }
+      pane.appendChild(ctxCard);
+
+      // F3.3 Top N Raw Materials
+      const topCard = el("div", "card");
+      topCard.appendChild(el("h3", "", "F3.3 原始材料体积 Top N 排行（按实测 byte_size 降序）"));
+      topCard.appendChild(el("div", "muted", analysis.top_materials_disclaimer || ""));
+      const mTbl = el("table");
+      const mH = el("tr");
+      ["工具/来源", "位置", "可见字节数 (measured)", "完整度", "辅助 Token 估算", "操作"].forEach(function(h) {
+        mH.appendChild(el("th", "", h));
+      });
+      mTbl.appendChild(mH);
+      (analysis.top_materials || []).forEach(function(m) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", m.name));
+        tr.appendChild(el("td", "", "Turn " + m.turn_index + " / step " + m.step_index));
+        tr.appendChild(el("td", "", m.byte_size.toLocaleString() + " B (" + fmtBytes(m.byte_size) + ")"));
+        const tdTrunc = el("td");
+        tdTrunc.appendChild(el("span", "badge " + (m.is_truncated ? "b-partial" : "b-measured"), m.truncation_label));
+        tr.appendChild(tdTrunc);
+        const estText = m.estimated_tokens !== null && m.estimated_tokens !== undefined
+          ? ("~" + m.estimated_tokens.toLocaleString() + " (" + m.estimated_tokens_note + ")")
+          : (m.estimated_tokens_note || "已省略");
+        tr.appendChild(el("td", "muted", estText));
+        const tdAct = el("td");
+        if (m.is_truncated) {
+          const bHyd = el("button", "", "懒加载全文");
+          bHyd.addEventListener("click", function() { hydrateSpan(m.span_id); });
+          tdAct.appendChild(bHyd);
+        }
+        const bSrc = el("button", "", "原文");
+        bSrc.style.marginLeft = "4px";
+        bSrc.addEventListener("click", function() { openSourceModal(m.span_id); });
+        tdAct.appendChild(bSrc);
+        tr.appendChild(tdAct);
+        mTbl.appendChild(tr);
+      });
+      topCard.appendChild(mTbl);
+      pane.appendChild(topCard);
+
+      // F3.2 Waterfall
+      const wfCard = el("div", "card");
+      wfCard.appendChild(el("h3", "", "F3.2 链路瀑布流（按 Turn 与 call_id 边界分组）"));
+      turns.forEach(function(turn) {
+        const tBox = el("div", "turn-box");
+        tBox.appendChild(el("strong", "",
+          "Turn " + turn.turn_index +
+          " · 模型调用次数: " + turn.model_call_count +
+          " · 本轮累计输入: " + fmtMetric(turn.input_tokens, fields.input_tokens) +
+          " · 本轮峰值上下文: " + fmtMetric(turn.peak_context_tokens, fields.input_tokens)
+        ));
+
+        let currentCallId = null;
+        let container = tBox;
+
+        (turn.spans || []).forEach(function(sp) {
+          if (sp.call_id && sp.call_id !== currentCallId) {
+            currentCallId = sp.call_id;
+            container = el("div", "call-group");
+            container.appendChild(el("div", "muted", "Model Call 边界 · call_id=" + sp.call_id));
+            tBox.appendChild(container);
+          } else if (!sp.call_id) {
+            currentCallId = null;
+            container = tBox;
+          }
+
+          const row = el("div", "span-row kind-" + sp.kind);
+          const sh = el("div", "span-head");
+          const left = el("div");
+          left.appendChild(el("strong", "", "[" + sp.kind + "] " + (sp.name || "") + " "));
+          left.appendChild(el("span", "muted",
+            "step=" + sp.step_index + " · " + fmtBytes(sp.byte_size) + " · " + sp.status
+          ));
+          if (sp.is_truncated) left.appendChild(el("span", "badge b-partial", "部分内容"));
+          if (sp.confidence) left.appendChild(confBadge(sp.confidence));
+          if (sp.evidence_status === "stale_source") left.appendChild(el("span", "badge b-stale", "证据已失效"));
+          sh.appendChild(left);
+
+          const right = el("div");
+          if (sp.is_truncated) {
+            const bh = el("button", "", "加载全文");
+            bh.addEventListener("click", function() { hydrateSpan(sp.span_id); });
+            right.appendChild(bh);
+          }
+          const bs = el("button", "", "原始行");
+          bs.style.marginLeft = "4px";
+          bs.addEventListener("click", function() { openSourceModal(sp.span_id); });
+          right.appendChild(bs);
+          sh.appendChild(right);
+          row.appendChild(sh);
+
+          const payload = sp.payload || {};
+          let textBody = "";
+          if (sp.kind === "model_call") {
+            textBody = JSON.stringify(payload, null, 2);
+          } else if (typeof payload.content === "string" && payload.content) {
+            textBody = payload.content;
+          } else {
+            textBody = JSON.stringify(payload, null, 2);
+          }
+          row.appendChild(el("pre", "", textBody));
+          container.appendChild(row);
+        });
+        wfCard.appendChild(tBox);
+      });
+      pane.appendChild(wfCard);
+    } catch (e) {
+      clear(pane);
+      pane.appendChild(el("div", "alert danger", "会话详情加载失败: " + e.message));
+    }
+  }
+
+  document.getElementById("btn-scan").addEventListener("click", async function() {
+    try {
+      await apiJson("/api/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      await loadOverview();
+      await loadSessions();
+      if (currentSessionId) await loadSessionDetail(currentSessionId);
+    } catch (e) {
+      alert("扫描失败: " + e.message);
+    }
+  });
+
+  document.getElementById("btn-rescan").addEventListener("click", async function() {
+    const ok = confirm("注意（F5）：重新全量扫描可能会重新导入此前已删除的历史会话。是否确认继续？");
+    if (!ok) return;
+    try {
+      await apiJson("/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rescan: true, confirmed: true })
+      });
+      await loadOverview();
+      await loadSessions();
+      if (currentSessionId) await loadSessionDetail(currentSessionId);
+    } catch (e) {
+      alert("全量重扫失败: " + e.message);
+    }
+  });
+
+  document.getElementById("btn-purge").addEventListener("click", async function() {
+    const ok = confirm("清理超过 100 KB 的大体积材料 payload（保留元数据、byte_size 与溯源偏移）并执行 VACUUM 回收磁盘空间？");
+    if (!ok) return;
+    try {
+      const res = await apiJson("/api/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "purge_large_payloads", min_bytes: 102400, vacuum: true })
+      });
+      alert("已清理 " + res.purged_spans + " 条大体积 span，VACUUM=" + res.vacuum_executed);
+      await loadOverview();
+      if (currentSessionId) await loadSessionDetail(currentSessionId);
+    } catch (e) {
+      alert("清理失败: " + e.message);
+    }
+  });
+
+  document.getElementById("btn-filter").addEventListener("click", loadSessions);
+  document.getElementById("modal-close").addEventListener("click", function() {
+    document.getElementById("source-modal").classList.remove("open");
+  });
+
+  loadOverview();
+  loadSessions();
+})();
+</script>
+</body>
+</html>
