@@ -9,6 +9,7 @@
     --bg: #0b1120; --panel: #111827; --card: #1e293b; --border: #334155;
     --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
     --measured: #22c55e; --estimated: #f59e0b; --unavailable: #94a3b8; --danger: #ef4444;
+    --purple: #a78bfa;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; min-height: 100vh; display: flex; flex-direction: column; }
@@ -16,11 +17,13 @@
   .brand { font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }
   .brand span { color: var(--accent); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  button, input, select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+  button, input, select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; }
   button { cursor: pointer; white-space: nowrap; }
   button:hover { border-color: var(--accent); }
   button.primary { background: #0369a1; border-color: #0284c7; }
   button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  button.sm { padding: 3px 8px; font-size: 11px; }
+  button.tab-active { background: #0369a1; border-color: #38bdf8; color: #f8fafc; }
   .stats-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 10px 18px; background: #0f172a; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
   .stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
   .stat-label { font-size: 11px; color: var(--muted); }
@@ -46,24 +49,62 @@
   .b-unavailable { background: rgba(148,163,184,0.18); color: #cbd5e1; }
   .b-stale { background: rgba(239,68,68,0.2); color: #fca5a5; }
   .b-partial { background: rgba(245,158,11,0.22); color: #fde68a; }
+  .b-model { background: rgba(167,139,250,0.2); color: #ddd6fe; }
+  .b-tool { background: rgba(56,189,248,0.18); color: #bae6fd; }
+  .b-err { background: rgba(239,68,68,0.22); color: #fca5a5; }
   .alert { border: 1px solid var(--estimated); background: rgba(245,158,11,0.1); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
   .alert.danger { border-color: var(--danger); background: rgba(239,68,68,0.12); }
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-top: 10px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { border-bottom: 1px solid var(--border); padding: 7px 8px; text-align: left; vertical-align: top; }
   th { color: var(--muted); }
-  .turn-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; background: #0f172a; }
-  .call-group { border: 1px dashed #475569; border-radius: 6px; padding: 8px; margin: 8px 0; background: rgba(30,41,59,0.45); }
-  .span-row { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 6px 0; background: #162033; border-radius: 0 6px 6px 0; }
-  .span-row.kind-model_call { border-left-color: #a78bfa; }
-  .span-row.kind-tool_result { border-left-color: #f59e0b; }
-  .span-row.kind-thinking { border-left-color: #64748b; }
+  .btn-group { display: inline-flex; flex-wrap: nowrap; gap: 4px; align-items: center; }
+
+  /* Call Chain Waterfall Styles */
+  .turn-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: #0f172a; }
+  .turn-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .chain-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; background: #090f1d; border: 1px solid #1e293b; border-radius: 6px; margin-bottom: 10px; }
+  .chain-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; border: 1px solid var(--border); background: #162033; color: var(--text); white-space: nowrap; }
+  .chain-chip:hover { border-color: var(--accent); }
+  .chain-chip.c-user { border-color: rgba(34,197,94,0.5); color: #86efac; }
+  .chain-chip.c-model { border-color: rgba(167,139,250,0.55); color: #ddd6fe; }
+  .chain-chip.c-tool { border-color: rgba(56,189,248,0.45); color: #bae6fd; }
+  .chain-chip.c-assistant { border-color: rgba(34,197,94,0.45); color: #bbf7d0; }
+  .chain-arrow { color: #64748b; font-size: 11px; user-select: none; }
+
+  .mc-card { border: 1px solid #3b3563; border-radius: 8px; margin: 10px 0; background: #12182b; overflow: hidden; }
+  .mc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(167,139,250,0.1); border-bottom: 1px solid #2e2a4a; }
+  .mc-metrics { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: #cbd5e1; }
+  .mc-children { padding: 8px 12px 10px 18px; border-left: 2px solid #334155; margin-left: 14px; }
+
+  .span-row { border-left: 3px solid var(--accent); padding: 7px 10px; margin: 7px 0; background: #162033; border-radius: 0 6px 6px 0; transition: box-shadow 0.25s ease, border-color 0.25s ease; }
+  .span-row.kind-thinking { border-left-color: #64748b; background: #111827; }
+  .span-row.kind-tool_call { border-left-color: #38bdf8; }
+  .span-row.kind-tool_result { border-left-color: #f59e0b; background: #141c2c; }
   .span-row.kind-user { border-left-color: #22c55e; }
+  .span-row.kind-assistant { border-left-color: #10b981; }
+  .span-row.paired-result { margin: 6px 0 2px 16px; border-left-width: 2px; background: #0e1626; }
+  .span-row.flash-highlight { box-shadow: 0 0 0 2px #38bdf8, 0 0 14px rgba(56,189,248,0.45); }
+
   .span-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
-  pre { margin: 6px 0 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: #090f1d; padding: 8px; border-radius: 6px; max-height: 280px; overflow: auto; }
-  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .arg-summary { color: #cbd5e1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; margin-top: 3px; word-break: break-all; }
+  .preview-line { color: var(--muted); font-size: 12px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .preview-line:hover { color: var(--text); }
+  pre { margin: 6px 0 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: #090f1d; padding: 8px 10px; border-radius: 6px; max-height: 320px; overflow: auto; border: 1px solid #1e293b; }
+  .hidden { display: none !important; }
+
+  /* Source Traceability Modal */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
   .modal-bg.open { display: flex; }
-  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; max-width: 860px; width: 100%; max-height: 85vh; overflow: auto; padding: 16px; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; max-width: 960px; width: 100%; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+  .modal-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: #0f172a; }
+  .modal-meta-bar { padding: 8px 16px; border-bottom: 1px solid #1e293b; background: #0b1120; font-size: 12px; color: var(--muted); word-break: break-all; }
+  .modal-content { padding: 14px 16px; overflow: auto; flex: 1 1 auto; }
+  .kv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .kv-chip { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 3px 8px; font-size: 11.5px; }
+  .kv-chip strong { color: var(--muted); font-weight: 500; margin-right: 4px; }
+  .modal-sec { margin-bottom: 12px; }
+  .modal-sec-title { font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
   .chart-wrap { overflow-x: auto; padding: 6px 0; }
 </style>
 </head>
@@ -95,18 +136,27 @@
     <div id="session-list"></div>
   </aside>
   <main id="detail-pane">
-    <div class="card muted">请从左侧选择一个会话查看能力边界、上下文变化与链路瀑布流。</div>
+    <div class="card muted">请从左侧选择一个会话查看能力边界、上下文变化与链路调用链。</div>
   </main>
 </div>
 
 <div class="modal-bg" id="source-modal">
   <div class="modal">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <strong id="modal-title">原始日志溯源</strong>
-      <button id="modal-close">关闭</button>
+    <div class="modal-top">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <strong id="modal-title">原始日志溯源</strong>
+        <div class="btn-group">
+          <button class="sm tab-active" id="tab-formatted">格式化视图</button>
+          <button class="sm" id="tab-raw">原始裸行 (Raw JSONL)</button>
+        </div>
+      </div>
+      <div class="btn-group">
+        <button class="sm" id="modal-copy">复制内容</button>
+        <button class="sm" id="modal-close">关闭</button>
+      </div>
     </div>
-    <div class="muted" id="modal-meta"></div>
-    <pre id="modal-body"></pre>
+    <div class="modal-meta-bar" id="modal-meta"></div>
+    <div class="modal-content" id="modal-content"></div>
   </div>
 </div>
 
@@ -115,6 +165,7 @@
   "use strict";
 
   let currentSessionId = null;
+  let modalState = { rawLine: "", available: false, mode: "formatted", copyText: "" };
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -142,6 +193,13 @@
     if (val === null || val === undefined || conf === "unavailable") return "数据源未提供";
     const text = typeof val === "number" ? val.toLocaleString() : String(val);
     return text + (suffix || "") + (conf === "estimated" ? " (估算)" : "");
+  }
+
+  function fmtShortTokens(n) {
+    if (n === null || n === undefined) return "N/A";
+    if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+    return String(n);
   }
 
   function fmtBytes(n) {
@@ -173,6 +231,97 @@
     return d.toISOString().replace(/\.\d{3}Z$/, "Z");
   }
 
+  // Unwrap Antigravity's JSON-encoded string values inside tool_calls args
+  function unwrapJsonValue(val, depth) {
+    const d = depth || 0;
+    if (d > 3) return val;
+    if (typeof val === "string") {
+      const t = val.trim();
+      if (
+        (t.startsWith("{") && t.endsWith("}")) ||
+        (t.startsWith("[") && t.endsWith("]")) ||
+        (t.startsWith('"') && t.endsWith('"') && t.length >= 2)
+      ) {
+        try {
+          return unwrapJsonValue(JSON.parse(t), d + 1);
+        } catch (_e) {
+          return val;
+        }
+      }
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return val.map(function(item) { return unwrapJsonValue(item, d + 1); });
+    }
+    if (val && typeof val === "object") {
+      const out = {};
+      Object.keys(val).forEach(function(k) {
+        out[k] = unwrapJsonValue(val[k], d + 1);
+      });
+      return out;
+    }
+    return val;
+  }
+
+  // Pretty-print raw text while detecting & formatting embedded JSON blocks (e.g. Browser Step JSON)
+  function formatReadableText(text) {
+    if (text === null || text === undefined) return "";
+    const s = String(text);
+    const trimmed = s.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        return JSON.stringify(unwrapJsonValue(JSON.parse(trimmed)), null, 2);
+      } catch (_e) {}
+    }
+    // Check line-by-line for embedded JSON objects (e.g. "Created At:...\n[Browser Step 12]\n{\"ok\":true,...}")
+    const lines = s.split("\n");
+    const formattedLines = lines.map(function(line) {
+      const lt = line.trim();
+      if ((lt.startsWith("{") && lt.endsWith("}")) || (lt.startsWith("[") && lt.endsWith("]"))) {
+        try {
+          return JSON.stringify(unwrapJsonValue(JSON.parse(lt)), null, 2);
+        } catch (_e) {
+          return line;
+        }
+      }
+      return line;
+    });
+    return formattedLines.join("\n");
+  }
+
+  function summarizeToolArgs(args) {
+    if (!args || typeof args !== "object") return "";
+    const clean = unwrapJsonValue(args);
+    if (!clean || typeof clean !== "object") return String(clean || "");
+    const priorityKeys = [
+      "Path", "path", "CommandLine", "command", "toolSummary",
+      "Description", "Role", "Prompt", "query", "queries", "Message", "Action"
+    ];
+    const parts = [];
+    priorityKeys.forEach(function(k) {
+      if (clean[k] !== undefined && clean[k] !== null && parts.length < 2) {
+        const v = typeof clean[k] === "string" ? clean[k] : JSON.stringify(clean[k]);
+        const oneLine = v.replace(/\s+/g, " ").trim();
+        parts.push(k + ": " + (oneLine.length > 90 ? oneLine.slice(0, 90) + "..." : oneLine));
+      }
+    });
+    if (parts.length === 0) {
+      const keys = Object.keys(clean).slice(0, 2);
+      keys.forEach(function(k) {
+        const v = typeof clean[k] === "string" ? clean[k] : JSON.stringify(clean[k]);
+        const oneLine = String(v || "").replace(/\s+/g, " ").trim();
+        parts.push(k + ": " + (oneLine.length > 70 ? oneLine.slice(0, 70) + "..." : oneLine));
+      });
+    }
+    return parts.join("  |  ");
+  }
+
+  function oneLinePreview(text, maxLen) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return "(空)";
+    return clean.length > (maxLen || 140) ? (clean.slice(0, maxLen || 140) + "...") : clean;
+  }
+
   async function apiJson(url, opts) {
     const res = await fetch(url, opts);
     const data = await res.json();
@@ -197,8 +346,7 @@
       cards.forEach(function(item) {
         const box = el("div", "stat-card");
         box.appendChild(el("div", "stat-label", item[0]));
-        const val = el("div", "stat-val", item[1]);
-        box.appendChild(val);
+        box.appendChild(el("div", "stat-val", item[1]));
         box.appendChild(confBadge(item[2]));
         bar.appendChild(box);
       });
@@ -285,7 +433,6 @@
       return n;
     }
 
-    // Axes
     svg.appendChild(svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "#475569" }));
     svg.appendChild(svgEl("line", { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, stroke: "#475569" }));
     svg.appendChild(svgEl("text", { x: 4, y: padT + 10, fill: "#94a3b8", "font-size": "10" }, maxIn.toLocaleString()));
@@ -301,7 +448,9 @@
       if (pt.input_tokens !== null && pt.input_tokens !== undefined) {
         const yIn = padT + plotH - (pt.input_tokens / maxIn) * plotH;
         inPts.push(x.toFixed(1) + "," + yIn.toFixed(1));
-        svg.appendChild(svgEl("circle", { cx: x.toFixed(1), cy: yIn.toFixed(1), r: 4, fill: "#38bdf8" }));
+        const c = svgEl("circle", { cx: x.toFixed(1), cy: yIn.toFixed(1), r: 4.5, fill: "#38bdf8", style: "cursor:pointer" });
+        c.addEventListener("click", function() { locateSpan(pt.id); });
+        svg.appendChild(c);
       }
       if (pt.cache_hit_ratio !== null && pt.cache_hit_ratio !== undefined) {
         const yC = padT + plotH - pt.cache_hit_ratio * plotH;
@@ -324,25 +473,190 @@
       svg.appendChild(svgEl("polyline", { points: cachePts.join(" "), fill: "none", stroke: "#22c55e", "stroke-width": 1.8, "stroke-dasharray": "4,3" }));
     }
     wrap.appendChild(svg);
-    wrap.appendChild(el("div", "muted", "蓝色实线：单次 model_call 输入上下文 Token（左轴） · 绿色虚线：缓存命中率 %（右轴）"));
+    wrap.appendChild(el("div", "muted", "蓝色实线：单次 model_call 输入上下文 Token（点击圆点可定位调用链） · 绿色虚线：缓存命中率 %（右轴）"));
     return wrap;
+  }
+
+  // Dual-mode Source Traceability Modal (Formatted View vs Byte-exact Raw JSONL)
+  function renderModalBody() {
+    const container = document.getElementById("modal-content");
+    const tabFmt = document.getElementById("tab-formatted");
+    const tabRaw = document.getElementById("tab-raw");
+    clear(container);
+
+    tabFmt.className = "sm" + (modalState.mode === "formatted" ? " tab-active" : "");
+    tabRaw.className = "sm" + (modalState.mode === "raw" ? " tab-active" : "");
+
+    if (!modalState.available) {
+      container.appendChild(el("div", "muted", "原始日志文件已不存在或偏移不可读取。"));
+      modalState.copyText = "";
+      return;
+    }
+
+    if (modalState.mode === "raw") {
+      modalState.copyText = modalState.rawLine;
+      container.appendChild(el("div", "muted", "以下为磁盘上 transcript.jsonl 的字节级原始单行记录（未经任何修改）："));
+      container.appendChild(el("pre", "", modalState.rawLine));
+      return;
+    }
+
+    // Formatted readable view
+    let parsed = null;
+    try {
+      parsed = JSON.parse(modalState.rawLine);
+    } catch (_e) {
+      parsed = null;
+    }
+
+    if (!parsed || typeof parsed !== "object") {
+      modalState.copyText = modalState.rawLine;
+      container.appendChild(el("div", "muted", "该行不是有效 JSON，回退展示原文："));
+      container.appendChild(el("pre", "", modalState.rawLine));
+      return;
+    }
+
+    // 1. Metadata chips
+    const chips = el("div", "kv-chips");
+    const metaFields = [
+      ["step_index", parsed.step_index],
+      ["type", parsed.type],
+      ["source", parsed.source],
+      ["status", parsed.status],
+      ["model", parsed.model],
+      ["时间", parsed.created_at ? fmtTime(parsed.created_at) : null],
+      ["raw_input_tokens", parsed.input_tokens],
+      ["cache_read_tokens", parsed.cache_read_tokens],
+      ["output_tokens", parsed.output_tokens],
+      ["truncated_fields", Array.isArray(parsed.truncated_fields) && parsed.truncated_fields.length ? parsed.truncated_fields.join(", ") : null]
+    ];
+    metaFields.forEach(function(pair) {
+      if (pair[1] === undefined || pair[1] === null || pair[1] === "") return;
+      const chip = el("div", "kv-chip");
+      chip.appendChild(el("strong", "", pair[0] + ":"));
+      chip.appendChild(el("span", "", String(pair[1])));
+      chips.appendChild(chip);
+    });
+    container.appendChild(chips);
+
+    const copySections = [];
+
+    // 2. Thinking
+    if (typeof parsed.thinking === "string" && parsed.thinking) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "Thinking（思维链）"));
+      const txt = formatReadableText(parsed.thinking);
+      sec.appendChild(el("pre", "", txt));
+      container.appendChild(sec);
+      copySections.push("## Thinking\n" + txt);
+    }
+
+    // 3. Tool Calls (unwrapped clean args)
+    if (Array.isArray(parsed.tool_calls) && parsed.tool_calls.length > 0) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "Tool Calls（共 " + parsed.tool_calls.length + " 个工具调用）"));
+      parsed.tool_calls.forEach(function(tc, i) {
+        const cleanArgs = unwrapJsonValue(tc.args);
+        const label = "#" + (i + 1) + " " + (tc.name || "unknown");
+        const formatted = JSON.stringify(cleanArgs, null, 2);
+        sec.appendChild(el("div", "muted", label));
+        sec.appendChild(el("pre", "", formatted));
+        copySections.push("## Tool Call " + label + "\n" + formatted);
+      });
+      container.appendChild(sec);
+    }
+
+    // 4. Error
+    if (typeof parsed.error === "string" && parsed.error) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "Error（错误信息）"));
+      const txt = formatReadableText(parsed.error);
+      sec.appendChild(el("pre", "", txt));
+      container.appendChild(sec);
+      copySections.push("## Error\n" + txt);
+    }
+
+    // 5. Content (unescaped + embedded JSON pretty-printed)
+    if (typeof parsed.content === "string" && parsed.content) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "Content（正文 / 工具返回，已自动还原换行与内嵌 JSON）"));
+      const txt = formatReadableText(parsed.content);
+      sec.appendChild(el("pre", "", txt));
+      container.appendChild(sec);
+      copySections.push("## Content\n" + txt);
+    }
+
+    // Fallback for any other extra keys
+    const handled = { step_index: 1, type: 1, source: 1, status: 1, model: 1, created_at: 1, input_tokens: 1, cache_read_tokens: 1, output_tokens: 1, truncated_fields: 1, thinking: 1, tool_calls: 1, error: 1, content: 1 };
+    const extras = {};
+    Object.keys(parsed).forEach(function(k) {
+      if (!handled[k]) extras[k] = unwrapJsonValue(parsed[k]);
+    });
+    if (Object.keys(extras).length > 0) {
+      const sec = el("div", "modal-sec");
+      sec.appendChild(el("div", "modal-sec-title", "其他字段"));
+      const txt = JSON.stringify(extras, null, 2);
+      sec.appendChild(el("pre", "", txt));
+      container.appendChild(sec);
+      copySections.push("## Extras\n" + txt);
+    }
+
+    modalState.copyText = copySections.length ? copySections.join("\n\n") : JSON.stringify(parsed, null, 2);
   }
 
   async function openSourceModal(spanId) {
     const modal = document.getElementById("source-modal");
     const meta = document.getElementById("modal-meta");
-    const body = document.getElementById("modal-body");
+    const content = document.getElementById("modal-content");
     meta.textContent = "加载中...";
-    body.textContent = "";
+    clear(content);
+    modalState = { rawLine: "", available: false, mode: "formatted", copyText: "" };
     modal.classList.add("open");
     try {
       const data = await apiJson("/api/spans/" + encodeURIComponent(spanId) + "/source");
       meta.textContent = "文件: " + data.source_file + " | offset=" + data.source_offset +
         " | line=" + data.source_line + " | 证据状态=" + data.evidence_status;
-      body.textContent = data.available ? data.raw_line : "原始日志文件已不存在或偏移不可读取。";
+      modalState.available = Boolean(data.available);
+      modalState.rawLine = data.raw_line || "";
+      renderModalBody();
     } catch (e) {
       meta.textContent = "读取失败: " + e.message;
     }
+  }
+
+  function locateSpan(spanId) {
+    const target = document.querySelector('[data-span-id="' + CSS.escape(spanId) + '"]');
+    if (!target) return;
+    // Auto-expand collapsible body inside target if present
+    const body = target.querySelector("[data-collapsible-body]");
+    const toggleBtn = target.querySelector("[data-toggle-btn]");
+    const preview = target.querySelector("[data-preview-line]");
+    if (body && body.classList.contains("hidden")) {
+      body.classList.remove("hidden");
+      if (toggleBtn) toggleBtn.textContent = "收起";
+      if (preview) preview.classList.add("hidden");
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("flash-highlight");
+    void target.offsetWidth;
+    target.classList.add("flash-highlight");
+    setTimeout(function() { target.classList.remove("flash-highlight"); }, 2200);
+  }
+
+  function setAllCollapsible(expanded) {
+    document.querySelectorAll("[data-collapsible-body]").forEach(function(body) {
+      const row = body.closest("[data-span-id]");
+      const toggleBtn = row ? row.querySelector("[data-toggle-btn]") : null;
+      const preview = row ? row.querySelector("[data-preview-line]") : null;
+      if (expanded) {
+        body.classList.remove("hidden");
+        if (toggleBtn) toggleBtn.textContent = "收起";
+        if (preview) preview.classList.add("hidden");
+      } else {
+        body.classList.add("hidden");
+        if (toggleBtn) toggleBtn.textContent = "展开";
+        if (preview) preview.classList.remove("hidden");
+      }
+    });
   }
 
   async function hydrateSpan(spanId) {
@@ -350,7 +664,7 @@
       await apiJson("/api/spans/" + encodeURIComponent(spanId) + "/hydrate", { method: "POST" });
       if (currentSessionId) await loadSessionDetail(currentSessionId);
     } catch (e) {
-      alert("懒加载完整内容失败: " + e.message);
+      alert("补全完整内容失败: " + e.message);
     }
   }
 
@@ -393,6 +707,275 @@
     }
   }
 
+  function renderSpanCard(sp, opts) {
+    const options = opts || {};
+    const row = el("div", "span-row kind-" + sp.kind + (options.paired ? " paired-result" : ""));
+    row.setAttribute("data-span-id", sp.span_id);
+
+    const payload = sp.payload || {};
+    let formattedBody = "";
+    let argLine = "";
+    if (sp.kind === "tool_call") {
+      const cleanArgs = unwrapJsonValue(payload.args);
+      argLine = summarizeToolArgs(payload.args);
+      formattedBody = JSON.stringify(cleanArgs, null, 2);
+    } else if (sp.kind === "user") {
+      formattedBody = formatReadableText(payload.user_text || payload.content || "");
+    } else if (typeof payload.content === "string" && payload.content) {
+      formattedBody = formatReadableText(payload.content);
+    } else if (typeof payload.error === "string" && payload.error) {
+      formattedBody = formatReadableText(payload.error);
+    } else {
+      formattedBody = JSON.stringify(unwrapJsonValue(payload), null, 2);
+    }
+
+    const kindLabelMap = {
+      user: "用户输入",
+      thinking: "思维链",
+      tool_call: "工具调用",
+      tool_result: options.paired ? "↳ 返回结果" : "工具返回",
+      assistant: "模型回复",
+      sse_meta: "SSE 元数据"
+    };
+
+    const sh = el("div", "span-head");
+    const left = el("div");
+    const kindTag = kindLabelMap[sp.kind] || sp.kind;
+    left.appendChild(el("strong", "", kindTag + (sp.name && sp.name !== sp.kind && sp.name !== "user_input" ? (" · " + sp.name) : "") + " "));
+    const spMeta = el("span", "muted",
+      "step=" + sp.step_index + " · " + fmtBytes(sp.byte_size) + " · " + sp.status +
+      (sp.created_at ? (" · " + fmtTime(sp.created_at)) : "")
+    );
+    if (sp.created_at) spMeta.title = "UTC: " + sp.created_at;
+    left.appendChild(spMeta);
+    if (sp.status === "ERROR") left.appendChild(el("span", "badge b-err", "ERROR"));
+    if (sp.is_truncated) left.appendChild(el("span", "badge b-partial", "部分内容"));
+    if (sp.confidence) left.appendChild(confBadge(sp.confidence));
+    if (sp.evidence_status === "stale_source") left.appendChild(el("span", "badge b-stale", "证据已失效"));
+    sh.appendChild(left);
+
+    const right = el("div", "btn-group");
+    const defaultCollapsed = Boolean(
+      sp.kind === "thinking" ||
+      sp.kind === "tool_result" ||
+      sp.kind === "tool_call" ||
+      formattedBody.length > 320 ||
+      formattedBody.split("\n").length > 6
+    );
+
+    const bToggle = el("button", "sm", defaultCollapsed ? "展开" : "收起");
+    bToggle.setAttribute("data-toggle-btn", "1");
+    right.appendChild(bToggle);
+
+    if (sp.is_truncated) {
+      const bh = el("button", "sm", "补全完整内容");
+      bh.title = "从 transcript_full.jsonl 读取完整内容并原地更新大小与 Top N 排行";
+      bh.addEventListener("click", function() { hydrateSpan(sp.span_id); });
+      right.appendChild(bh);
+    }
+    const bs = el("button", "sm", "原始日志行");
+    bs.title = "按字节偏移只读查看 transcript.jsonl 原始记录（支持格式化与裸行切换）";
+    bs.addEventListener("click", function() { openSourceModal(sp.span_id); });
+    right.appendChild(bs);
+    sh.appendChild(right);
+    row.appendChild(sh);
+
+    if (argLine) {
+      row.appendChild(el("div", "arg-summary", argLine));
+    }
+
+    const preview = el("div", "preview-line" + (defaultCollapsed ? "" : " hidden"), oneLinePreview(formattedBody, 150));
+    preview.setAttribute("data-preview-line", "1");
+    const pre = el("pre", defaultCollapsed ? "hidden" : "", formattedBody);
+    pre.setAttribute("data-collapsible-body", "1");
+
+    function toggle() {
+      const isHidden = pre.classList.contains("hidden");
+      if (isHidden) {
+        pre.classList.remove("hidden");
+        preview.classList.add("hidden");
+        bToggle.textContent = "收起";
+      } else {
+        pre.classList.add("hidden");
+        preview.classList.remove("hidden");
+        bToggle.textContent = "展开";
+      }
+    }
+    bToggle.addEventListener("click", toggle);
+    preview.addEventListener("click", toggle);
+
+    row.appendChild(preview);
+    row.appendChild(pre);
+    return row;
+  }
+
+  function renderTurnCallChain(turn, fields, callCounter) {
+    const tBox = el("div", "turn-box");
+    const tHead = el("div", "turn-head");
+    tHead.appendChild(el("strong", "",
+      "Turn " + turn.turn_index +
+      " · 模型调用: " + turn.model_call_count +
+      " 次 · 本轮累计输入: " + fmtMetric(turn.input_tokens, fields.input_tokens) +
+      " · 本轮峰值上下文: " + fmtMetric(turn.peak_context_tokens, fields.input_tokens)
+    ));
+    tBox.appendChild(tHead);
+
+    const spans = turn.spans || [];
+    // Build tool_result pairing map (parent_span_id -> tool_result spans)
+    const resultsByToolCallId = {};
+    const pairedResultIds = {};
+    spans.forEach(function(sp) {
+      if (sp.kind === "tool_result" && sp.parent_span_id) {
+        if (!resultsByToolCallId[sp.parent_span_id]) resultsByToolCallId[sp.parent_span_id] = [];
+        resultsByToolCallId[sp.parent_span_id].push(sp);
+        pairedResultIds[sp.span_id] = true;
+      }
+    });
+
+    // Build ordered call chain groups: top-level user/orphan spans + grouped model_call cards
+    const callGroups = {};
+    const callOrder = [];
+    const topNodes = [];
+
+    spans.forEach(function(sp) {
+      if (pairedResultIds[sp.span_id]) return; // rendered directly under its paired tool_call
+      if (sp.call_id) {
+        if (!callGroups[sp.call_id]) {
+          callGroups[sp.call_id] = { call_id: sp.call_id, model_call: null, children: [] };
+          callOrder.push(callGroups[sp.call_id]);
+          topNodes.push({ type: "call_group", group: callGroups[sp.call_id] });
+        }
+        if (sp.kind === "model_call") {
+          callGroups[sp.call_id].model_call = sp;
+        } else {
+          callGroups[sp.call_id].children.push(sp);
+        }
+      } else {
+        topNodes.push({ type: "single", span: sp });
+      }
+    });
+
+    // 1. Mini Call Chain Overview Strip
+    const strip = el("div", "chain-strip");
+    let hasChip = false;
+    function addArrow() {
+      if (hasChip) strip.appendChild(el("span", "chain-arrow", "→"));
+      hasChip = true;
+    }
+
+    topNodes.forEach(function(node) {
+      if (node.type === "single") {
+        const sp = node.span;
+        addArrow();
+        const chip = el("span", "chain-chip " + (sp.kind === "user" ? "c-user" : "c-tool"),
+          (sp.kind === "user" ? "User" : (sp.name || sp.kind)) + " (" + fmtBytes(sp.byte_size) + ")"
+        );
+        chip.addEventListener("click", function() { locateSpan(sp.span_id); });
+        strip.appendChild(chip);
+      } else {
+        const g = node.group;
+        callCounter.seq += 1;
+        g.seq = callCounter.seq;
+        const mc = g.model_call;
+        if (mc) {
+          const p = mc.payload || {};
+          const ratioStr = p.cache_hit_ratio !== null && p.cache_hit_ratio !== undefined
+            ? (" · " + (p.cache_hit_ratio * 100).toFixed(0) + "% cache")
+            : "";
+          addArrow();
+          const mcChip = el("span", "chain-chip c-model",
+            "Call #" + g.seq + " (" + fmtShortTokens(p.input_tokens) + ratioStr + ")"
+          );
+          mcChip.addEventListener("click", function() { locateSpan(mc.span_id); });
+          strip.appendChild(mcChip);
+        }
+        g.children.forEach(function(ch) {
+          if (ch.kind === "tool_call") {
+            const resList = resultsByToolCallId[ch.span_id] || [];
+            const resBytes = resList.reduce(function(acc, r) { return acc + (r.byte_size || 0); }, 0);
+            addArrow();
+            const tcChip = el("span", "chain-chip c-tool",
+              (ch.name || "tool") + (resList.length ? (" → " + fmtBytes(resBytes)) : "")
+            );
+            tcChip.addEventListener("click", function() { locateSpan(ch.span_id); });
+            strip.appendChild(tcChip);
+          } else if (ch.kind === "assistant") {
+            addArrow();
+            const aChip = el("span", "chain-chip c-assistant", "Assistant (" + fmtBytes(ch.byte_size) + ")");
+            aChip.addEventListener("click", function() { locateSpan(ch.span_id); });
+            strip.appendChild(aChip);
+          }
+        });
+      }
+    });
+    tBox.appendChild(strip);
+
+    // 2. Render Structured Tree Nodes
+    topNodes.forEach(function(node) {
+      if (node.type === "single") {
+        tBox.appendChild(renderSpanCard(node.span, { paired: false }));
+        return;
+      }
+
+      const g = node.group;
+      const mc = g.model_call;
+      const card = el("div", "mc-card");
+      if (mc) card.setAttribute("data-span-id", mc.span_id);
+
+      const mcHead = el("div", "mc-head");
+      const mcLeft = el("div");
+      const p = (mc && mc.payload) || {};
+      mcLeft.appendChild(el("span", "badge b-model", "Model Call #" + g.seq));
+      mcLeft.appendChild(el("strong", "", (p.model || (mc && mc.name) || "model_call") + " "));
+      if (mc && mc.created_at) {
+        const ts = el("span", "muted", "step=" + mc.step_index + " · " + fmtTime(mc.created_at));
+        ts.title = "UTC: " + mc.created_at;
+        mcLeft.appendChild(ts);
+      }
+      if (mc && mc.confidence) mcLeft.appendChild(confBadge(mc.confidence));
+
+      const metrics = el("div", "mc-metrics");
+      const ratioTxt = p.cache_hit_ratio !== null && p.cache_hit_ratio !== undefined
+        ? ((p.cache_hit_ratio * 100).toFixed(1) + "%")
+        : "数据源未提供";
+      metrics.appendChild(el("span", "", "输入: " + fmtMetric(p.input_tokens, fields.input_tokens)));
+      if (p.uncached_input_tokens !== null && p.uncached_input_tokens !== undefined) {
+        metrics.appendChild(el("span", "muted", "(未缓存 " + p.uncached_input_tokens.toLocaleString() + " + 缓存读 " + (p.cache_read_tokens || 0).toLocaleString() + ")"));
+      }
+      metrics.appendChild(el("span", "", "命中率: " + ratioTxt));
+      metrics.appendChild(el("span", "", "输出: " + fmtMetric(p.output_tokens, fields.output_tokens)));
+      mcLeft.appendChild(metrics);
+      mcHead.appendChild(mcLeft);
+
+      if (mc) {
+        const mcRight = el("div", "btn-group");
+        const bSrc = el("button", "sm", "原始日志行");
+        bSrc.title = "查看该次模型调用的原始 JSONL 记录";
+        bSrc.addEventListener("click", function() { openSourceModal(mc.span_id); });
+        mcRight.appendChild(bSrc);
+        mcHead.appendChild(mcRight);
+      }
+      card.appendChild(mcHead);
+
+      if (g.children.length > 0) {
+        const childrenBox = el("div", "mc-children");
+        g.children.forEach(function(ch) {
+          const chCard = renderSpanCard(ch, { paired: false });
+          if (ch.kind === "tool_call" && resultsByToolCallId[ch.span_id]) {
+            resultsByToolCallId[ch.span_id].forEach(function(resSpan) {
+              chCard.appendChild(renderSpanCard(resSpan, { paired: true }));
+            });
+          }
+          childrenBox.appendChild(chCard);
+        });
+        card.appendChild(childrenBox);
+      }
+      tBox.appendChild(card);
+    });
+
+    return tBox;
+  }
+
   async function loadSessionDetail(sessionId) {
     const pane = document.getElementById("detail-pane");
     clear(pane);
@@ -405,7 +988,6 @@
       const analysis = data.analysis || {};
       const fields = (s.capability_profile && s.capability_profile.fields) || {};
 
-      // Stale source warning (Section 7)
       if (s.evidence_status === "stale_source") {
         pane.appendChild(el("div", "alert danger",
           "原始证据生命周期告警：该会话对应的原始日志文件已被删除、截断或改写，已入库记录的原始证据可能已不可核验。"
@@ -514,88 +1096,45 @@
           : (m.estimated_tokens_note || "已省略");
         tr.appendChild(el("td", "muted", estText));
         const tdAct = el("td");
+        const actWrap = el("div", "btn-group");
+        const bLoc = el("button", "sm", "定位");
+        bLoc.title = "滚动并高亮定位到下方调用链中的对应节点";
+        bLoc.addEventListener("click", function() { locateSpan(m.span_id); });
+        actWrap.appendChild(bLoc);
         if (m.is_truncated) {
-          const bHyd = el("button", "", "懒加载全文");
+          const bHyd = el("button", "sm", "补全完整内容");
+          bHyd.title = "从 transcript_full.jsonl 读取完整内容并原地刷新大小与排行";
           bHyd.addEventListener("click", function() { hydrateSpan(m.span_id); });
-          tdAct.appendChild(bHyd);
+          actWrap.appendChild(bHyd);
         }
-        const bSrc = el("button", "", "原文");
-        bSrc.style.marginLeft = "4px";
+        const bSrc = el("button", "sm", "原始日志行");
+        bSrc.title = "按字节偏移只读查看 transcript.jsonl 原始记录";
         bSrc.addEventListener("click", function() { openSourceModal(m.span_id); });
-        tdAct.appendChild(bSrc);
+        actWrap.appendChild(bSrc);
+        tdAct.appendChild(actWrap);
         tr.appendChild(tdAct);
         mTbl.appendChild(tr);
       });
       topCard.appendChild(mTbl);
       pane.appendChild(topCard);
 
-      // F3.2 Waterfall
+      // F3.2 Call Chain Waterfall
       const wfCard = el("div", "card");
-      wfCard.appendChild(el("h3", "", "F3.2 链路瀑布流（按 Turn 与 call_id 边界分组）"));
+      const wfTop = el("div", "span-head");
+      wfTop.appendChild(el("h3", "", "F3.2 链路调用链（按 Turn · Model Call · Tool 入参/出参树状展示）"));
+      const wfBtns = el("div", "btn-group");
+      const bExpAll = el("button", "sm", "全部展开");
+      bExpAll.addEventListener("click", function() { setAllCollapsible(true); });
+      const bColAll = el("button", "sm", "全部折叠");
+      bColAll.addEventListener("click", function() { setAllCollapsible(false); });
+      wfBtns.appendChild(bExpAll);
+      wfBtns.appendChild(bColAll);
+      wfTop.appendChild(wfBtns);
+      wfCard.appendChild(wfTop);
+
+      const callCounter = { seq: 0 };
       turns.forEach(function(turn) {
-        const tBox = el("div", "turn-box");
-        tBox.appendChild(el("strong", "",
-          "Turn " + turn.turn_index +
-          " · 模型调用次数: " + turn.model_call_count +
-          " · 本轮累计输入: " + fmtMetric(turn.input_tokens, fields.input_tokens) +
-          " · 本轮峰值上下文: " + fmtMetric(turn.peak_context_tokens, fields.input_tokens)
-        ));
-
-        let currentCallId = null;
-        let container = tBox;
-
-        (turn.spans || []).forEach(function(sp) {
-          if (sp.call_id && sp.call_id !== currentCallId) {
-            currentCallId = sp.call_id;
-            container = el("div", "call-group");
-            container.appendChild(el("div", "muted", "Model Call 边界 · call_id=" + sp.call_id));
-            tBox.appendChild(container);
-          } else if (!sp.call_id) {
-            currentCallId = null;
-            container = tBox;
-          }
-
-          const row = el("div", "span-row kind-" + sp.kind);
-          const sh = el("div", "span-head");
-          const left = el("div");
-          left.appendChild(el("strong", "", "[" + sp.kind + "] " + (sp.name || "") + " "));
-          const spMeta = el("span", "muted",
-            "step=" + sp.step_index + " · " + fmtBytes(sp.byte_size) + " · " + sp.status +
-            (sp.created_at ? (" · " + fmtTime(sp.created_at)) : "")
-          );
-          if (sp.created_at) spMeta.title = "UTC: " + sp.created_at;
-          left.appendChild(spMeta);
-          if (sp.is_truncated) left.appendChild(el("span", "badge b-partial", "部分内容"));
-          if (sp.confidence) left.appendChild(confBadge(sp.confidence));
-          if (sp.evidence_status === "stale_source") left.appendChild(el("span", "badge b-stale", "证据已失效"));
-          sh.appendChild(left);
-
-          const right = el("div");
-          if (sp.is_truncated) {
-            const bh = el("button", "", "加载全文");
-            bh.addEventListener("click", function() { hydrateSpan(sp.span_id); });
-            right.appendChild(bh);
-          }
-          const bs = el("button", "", "原始行");
-          bs.style.marginLeft = "4px";
-          bs.addEventListener("click", function() { openSourceModal(sp.span_id); });
-          right.appendChild(bs);
-          sh.appendChild(right);
-          row.appendChild(sh);
-
-          const payload = sp.payload || {};
-          let textBody = "";
-          if (sp.kind === "model_call") {
-            textBody = JSON.stringify(payload, null, 2);
-          } else if (typeof payload.content === "string" && payload.content) {
-            textBody = payload.content;
-          } else {
-            textBody = JSON.stringify(payload, null, 2);
-          }
-          row.appendChild(el("pre", "", textBody));
-          container.appendChild(row);
-        });
-        wfCard.appendChild(tBox);
+        wfCard.appendChild(renderTurnCallChain(turn, fields, callCounter));
       });
       pane.appendChild(wfCard);
     } catch (e) {
@@ -650,8 +1189,33 @@
   });
 
   document.getElementById("btn-filter").addEventListener("click", loadSessions);
+
+  document.getElementById("tab-formatted").addEventListener("click", function() {
+    modalState.mode = "formatted";
+    renderModalBody();
+  });
+  document.getElementById("tab-raw").addEventListener("click", function() {
+    modalState.mode = "raw";
+    renderModalBody();
+  });
+  document.getElementById("modal-copy").addEventListener("click", async function() {
+    try {
+      if (navigator.clipboard && modalState.copyText) {
+        await navigator.clipboard.writeText(modalState.copyText);
+        const btn = document.getElementById("modal-copy");
+        btn.textContent = "已复制";
+        setTimeout(function() { btn.textContent = "复制内容"; }, 1200);
+      }
+    } catch (_e) {}
+  });
   document.getElementById("modal-close").addEventListener("click", function() {
     document.getElementById("source-modal").classList.remove("open");
+  });
+  document.getElementById("source-modal").addEventListener("click", function(e) {
+    if (e.target === this) this.classList.remove("open");
+  });
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Escape") document.getElementById("source-modal").classList.remove("open");
   });
 
   loadOverview();
