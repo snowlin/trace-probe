@@ -90,6 +90,30 @@ class TestCrossAgentSkillExtraction(unittest.TestCase):
         )
         self.assertEqual(ca["session"]["skills"], ["project-consensus"])
 
+    def test_skill_subfile_extraction(self) -> None:
+        detail = self._seed_session(
+            "agy_sub_1",
+            "local_agy",
+            "run feature",
+            "run feature",
+            "read_file",
+            {"arguments": {"Path": "/Users/x/.gemini/config/skills/ai-dev/playbooks/feature.md"}},
+        )
+        self.assertEqual(detail["session"]["skills"], ["ai-dev", "ai-dev:playbooks/feature"])
+        self.assertEqual(detail["turns"][0]["skills"], ["ai-dev", "ai-dev:playbooks/feature"])
+        self.assertEqual(detail["turns"][0]["spans"][1]["skills"], ["ai-dev:playbooks/feature"])
+
+        script_detail = self._seed_session(
+            "codex_sub_1",
+            "local_codex",
+            "run check",
+            "run check",
+            "exec_command",
+            {"arguments": {"cmd": "python3 ~/.codex/skills/my-skill/scripts/verify.py"}},
+        )
+        self.assertEqual(script_detail["session"]["skills"], ["my-skill", "my-skill:scripts/verify.py"])
+        self.assertEqual(script_detail["turns"][0]["spans"][1]["skills"], ["my-skill:scripts/verify.py"])
+
     def test_no_false_positives_for_paths_env_or_prices(self) -> None:
         plain = self._seed_session(
             "plain_1",

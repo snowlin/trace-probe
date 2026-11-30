@@ -54,6 +54,7 @@
   .b-model { background: rgba(167,139,250,0.2); color: #ddd6fe; }
   .b-tool { background: rgba(56,189,248,0.18); color: #bae6fd; }
   .b-skill { background: rgba(168,85,247,0.22); color: #e9d5ff; border: 1px solid rgba(192,132,252,0.45); }
+  .b-skill-sub { background: rgba(168,85,247,0.12); color: #d8b4fe; border: 1px dashed rgba(192,132,252,0.45); }
   .b-err { background: rgba(239,68,68,0.22); color: #fca5a5; }
   .alert { border: 1px solid var(--estimated); background: rgba(245,158,11,0.1); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
   .alert.danger { border-color: var(--danger); background: rgba(239,68,68,0.12); }
@@ -933,7 +934,10 @@
     if (Array.isArray(turn.skills) && turn.skills.length > 0) {
       const skWrap = el("span", "btn-group");
       turn.skills.forEach(function(sk) {
-        skWrap.appendChild(el("span", "badge b-skill", "Skill: " + sk));
+        const isSub = sk.indexOf(":") !== -1;
+        const badge = el("span", isSub ? "badge b-skill-sub" : "badge b-skill", isSub ? sk : ("Skill: " + sk));
+        if (isSub) badge.title = "Skill 子模块: " + sk;
+        skWrap.appendChild(badge);
       });
       tHead.appendChild(skWrap);
     }
@@ -1132,7 +1136,10 @@
         skRow.style.marginTop = "6px";
         skRow.style.flexWrap = "wrap";
         s.skills.forEach(function(sk) {
-          skRow.appendChild(el("span", "badge b-skill", "Skill: " + sk));
+          const isSub = sk.indexOf(":") !== -1;
+          const badge = el("span", isSub ? "badge b-skill-sub" : "badge b-skill", isSub ? sk : ("Skill: " + sk));
+          if (isSub) badge.title = "Skill 子模块: " + sk;
+          skRow.appendChild(badge);
         });
         titleBox.appendChild(skRow);
       }

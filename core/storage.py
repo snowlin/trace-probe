@@ -30,6 +30,10 @@ DB_SIZE_WARN_BYTES = 200 * 1024 * 1024  # 200 MB soft warning threshold (F5)
 
 
 _SKILL_MD_RE = re.compile(r"skills[/\\]([a-zA-Z0-9._-]{1,64})[/\\]SKILL\.md", re.IGNORECASE)
+_SKILL_SUBFILE_RE = re.compile(
+    r"skills[/\\]([a-zA-Z0-9._-]{1,64})[/\\]((?:playbooks|gates|principles|references|scripts|examples|resources)[/\\][a-zA-Z0-9._/-]{1,96})",
+    re.IGNORECASE,
+)
 _SLASH_CMD_META_RE = re.compile(r"^/([a-zA-Z0-9_-]{1,64})\s+is a \[Slash Command\]", re.MULTILINE)
 _SKILL_TAG_RE = re.compile(r"<skill>\s*<name>([a-zA-Z0-9._-]{1,64})</name>", re.IGNORECASE)
 _USER_SLASH_SKILL_RE = re.compile(r"(?:^|\s)/([a-zA-Z][a-zA-Z0-9_-]{1,48})(?=\s|$)")
@@ -88,6 +92,12 @@ def _extract_skills_from_tool_call(name: str, payload: Any, payload_json: str) -
         raw = json.dumps(payload, ensure_ascii=False)
     for m in _SKILL_MD_RE.finditer(raw):
         _append_unique(skills, seen, m.group(1))
+    for m in _SKILL_SUBFILE_RE.finditer(raw):
+        sub = m.group(2).replace("\\", "/").strip("/")
+        if sub.lower().endswith(".md"):
+            sub = sub[:-3]
+        if sub:
+            _append_unique(skills, seen, f"{m.group(1)}:{sub}")
     return skills
 
 
@@ -849,6 +859,8 @@ class TraceStorage:
                         if sp_skills:
                             sp["skills"] = sp_skills
                             for sk in sp_skills:
+                                if ":" in sk:
+                                    _append_unique(turn_skills, turn_skills_seen, sk.split(":", 1)[0])
                                 _append_unique(turn_skills, turn_skills_seen, sk)
                     if sp["kind"] == SpanKind.MODEL_CALL and sp["evidence_status"] == EvidenceStatus.VALID:
                         call_seq += 1
