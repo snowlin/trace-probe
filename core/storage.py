@@ -116,6 +116,16 @@ CREATE TABLE IF NOT EXISTS scan_errors (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS web_runtime_metrics (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    captured_requests INTEGER NOT NULL DEFAULT 0,
+    excluded_noise_requests INTEGER NOT NULL DEFAULT 0,
+    valid_sessions_parsed INTEGER NOT NULL DEFAULT 0,
+    parse_errors INTEGER NOT NULL DEFAULT 0,
+    degraded_cancellations INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_turns_session_idx ON turns(session_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_spans_turn_step ON spans(turn_id, step_index, sub_index);
 CREATE INDEX IF NOT EXISTS idx_spans_source ON spans(source_file, source_offset);
@@ -914,6 +924,19 @@ class TraceStorage:
                     "SELECT * FROM scan_errors ORDER BY id DESC LIMIT 20"
                 ).fetchall()
             ]
+            web_row = conn.execute("SELECT * FROM web_runtime_metrics WHERE id = 1").fetchone()
+            web_metrics = (
+                dict(web_row)
+                if web_row
+                else {
+                    "captured_requests": 0,
+                    "excluded_noise_requests": 0,
+                    "valid_sessions_parsed": 0,
+                    "parse_errors": 0,
+                    "degraded_cancellations": 0,
+                    "updated_at": "",
+                }
+            )
         finally:
             conn.close()
 
@@ -942,8 +965,172 @@ class TraceStorage:
                 "db_size_warn": db_size >= DB_SIZE_WARN_BYTES,
                 "db_size_warn_threshold_bytes": DB_SIZE_WARN_BYTES,
             },
+            "web_runtime_metrics": web_metrics,
+            "offline_eval_metrics": {
+                "status": "pending_human_annotation",
+                "precision": None,
+                "recall": None,
+                "labeled_sample_size": 0,
+                "coverage_sites": ["chatgpt.com", "claude.ai", "gemini.google.com"],
+                "updated_at": None,
+                "note": (
+                    "离线质量验收指标（采集准确率 / 有效请求召回率）依赖人工标注样本定期产出，"
+                    "绝不以实时排除比例代替准确率。"
+                ),
+            },
             "recent_scan_errors": recent_errors,
         }
+
+    # --- Web Real-Time Ingestion Writes (PRD v1.4 F1.7) ---
+
+    def record_web_runtime_delta(
+        self,
+        captured: int = 0,
+        excluded_noise: int = 0,
+        valid_sessions: int = 0,
+        parse_errors: int = 0,
+        degraded_cancellations: int = 0,
+    ) -> None:
+        with self._write_lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """
+                    INSERT INTO web_runtime_metrics (
+                        id, captured_requests, excluded_noise_requests,
+                        valid_sessions_parsed, parse_errors, degraded_cancellations, updated_at
+                    ) VALUES (1, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        captured_requests = captured_requests + excluded.captured_requests,
+                        excluded_noise_requests = excluded_noise_requests + excluded.excluded_noise_requests,
+                        valid_sessions_parsed = valid_sessions_parsed + excluded.valid_sessions_parsed,
+                        parse_errors = parse_errors + excluded.parse_errors,
+                        degraded_cancellations = degraded_cancellations + excluded.degraded_cancellations,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        max(0, captured),
+                        max(0, excluded_noise),
+                        max(0, valid_sessions),
+                        max(0, parse_errors),
+                        max(0, degraded_cancellations),
+                        _utc_now_iso(),
+                    ),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+    def upsert_web_trace(
+        self,
+        session: SessionRecord,
+        turn: TurnRecord,
+        spans: Sequence[SpanRecord],
+    ) -> int:
+        """Idempotently persist a browser-ingested turn & spans (no file_cursors involved)."""
+        inserted = 0
+        with self._write_lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                cap_json = json.dumps(session.capability_profile, ensure_ascii=False)
+                conn.execute(
+                    """
+                    INSERT INTO sessions (
+                        session_id, source_type, title, workspace, model,
+                        started_at, updated_at, total_input_tokens,
+                        total_cached_tokens, total_output_tokens,
+                        capability_profile, source_file, evidence_status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        title = CASE WHEN sessions.title = '' THEN excluded.title ELSE sessions.title END,
+                        model = CASE WHEN excluded.model != '' THEN excluded.model ELSE sessions.model END,
+                        updated_at = CASE WHEN excluded.updated_at > sessions.updated_at THEN excluded.updated_at ELSE sessions.updated_at END,
+                        capability_profile = excluded.capability_profile
+                    """,
+                    (
+                        session.session_id,
+                        session.source_type,
+                        session.title,
+                        session.workspace,
+                        session.model,
+                        session.started_at,
+                        session.updated_at,
+                        cap_json,
+                        session.source_file,
+                        session.evidence_status,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO turns (
+                        turn_id, session_id, turn_index, user_input, model,
+                        input_tokens, cache_read_tokens, output_tokens,
+                        cache_hit_ratio, ttft_ms, duration_ms, created_at,
+                        model_call_count
+                    ) VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)
+                    ON CONFLICT(turn_id) DO UPDATE SET
+                        user_input = CASE WHEN excluded.user_input != '' THEN excluded.user_input ELSE turns.user_input END,
+                        model = CASE WHEN excluded.model != '' THEN excluded.model ELSE turns.model END,
+                        ttft_ms = COALESCE(excluded.ttft_ms, turns.ttft_ms),
+                        duration_ms = COALESCE(excluded.duration_ms, turns.duration_ms)
+                    """,
+                    (
+                        turn.turn_id,
+                        turn.session_id,
+                        turn.turn_index,
+                        turn.user_input,
+                        turn.model,
+                        turn.ttft_ms,
+                        turn.duration_ms,
+                        turn.created_at,
+                        turn.model_call_count,
+                    ),
+                )
+                for sp in spans:
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO spans (
+                            span_id, turn_id, step_index, kind, name, payload_json,
+                            byte_size, is_truncated, duration_ms, status, created_at,
+                            source_file, source_offset, parent_span_id, call_id,
+                            confidence, source_line, sub_index, evidence_status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            sp.span_id,
+                            sp.turn_id,
+                            sp.step_index,
+                            sp.kind,
+                            sp.name,
+                            sp.payload_json,
+                            sp.byte_size,
+                            1 if sp.is_truncated else 0,
+                            sp.duration_ms,
+                            sp.status,
+                            sp.created_at,
+                            sp.source_file,
+                            sp.source_offset,
+                            sp.parent_span_id,
+                            sp.call_id,
+                            sp.confidence,
+                            sp.source_line,
+                            sp.sub_index,
+                            sp.evidence_status,
+                        ),
+                    )
+                    inserted += cur.rowcount
+                conn.execute("COMMIT")
+                return inserted
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
 
     # --- F5 Deletion & Cleanup Semantics ---
 

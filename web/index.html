@@ -28,6 +28,7 @@
   .stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
   .stat-label { font-size: 11px; color: var(--muted); }
   .stat-val { font-size: 16px; font-weight: 600; margin-top: 2px; }
+  .stat-sub { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 18px; }
   .layout { display: grid; grid-template-columns: 320px 1fr; flex: 1 1 auto; min-height: 0; }
   aside { border-right: 1px solid var(--border); background: var(--panel); padding: 12px; overflow-y: auto; max-height: calc(100vh - 165px); }
   main { padding: 16px 20px; overflow-y: auto; max-height: calc(100vh - 165px); min-width: 0; }
@@ -130,6 +131,10 @@
         <option value="local_agy">Antigravity (local_agy)</option>
         <option value="local_codex">Codex 桌面版/CLI (local_codex)</option>
         <option value="local_workbuddy">WorkBuddy (local_workbuddy)</option>
+        <option value="local_codearts">CodeArts Doer (local_codearts)</option>
+        <option value="web_chatgpt">ChatGPT 网页 (web_chatgpt)</option>
+        <option value="web_claude">Claude 网页 (web_claude)</option>
+        <option value="web_gemini">Gemini 网页 (web_gemini)</option>
       </select>
       <input id="filter-model" type="text" placeholder="按模型筛选 (如 gemini)" />
       <input id="filter-since" type="text" placeholder="起始时间 (如 2026-11-30 13:00)" />
@@ -180,15 +185,55 @@
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  function confBadge(conf) {
+  const CONTENT_CAP_FIELDS = {
+    user_input: true,
+    assistant_output: true,
+    tool_calls: true,
+    tool_results: true,
+    thinking: true,
+    model_input_full: true,
+    server_internal_chain: true
+  };
+
+  const CAP_FIELD_LABELS = {
+    user_input: "用户输入内容 (user_input)",
+    assistant_output: "助手输出内容 (assistant_output)",
+    tool_calls: "工具调用入参 (tool_calls)",
+    tool_results: "工具返回结果 (tool_results)",
+    thinking: "思考过程 (thinking)",
+    model_input_full: "完整模型输入上下文 (model_input_full)",
+    input_tokens: "输入 Token 用量 (input_tokens)",
+    cache_read_tokens: "缓存命中 Token (cache_read_tokens)",
+    output_tokens: "输出 Token 用量 (output_tokens)",
+    cache_hit_ratio: "缓存命中率 (cache_hit_ratio)",
+    ttft_ms: "首字响应延迟 (ttft_ms)",
+    duration_ms: "步骤耗时 (duration_ms)",
+    server_internal_chain: "服务端内部调用链 (server_internal_chain)"
+  };
+
+  function confBadge(conf, isContentField) {
     const c = conf || "unavailable";
     const map = {
-      measured: ["b-measured", "实测 measured"],
-      estimated: ["b-estimated", "估算 estimated"],
-      unavailable: ["b-unavailable", "数据源未提供"]
+      measured: [
+        "b-measured",
+        isContentField ? "完整记录" : "原始精确值",
+        "直接取自数据源原始记录，未经推算估算（契约级别: measured）"
+      ],
+      estimated: [
+        "b-estimated",
+        "推算估算值",
+        "数据源未直接提供，按字节或时间戳间接推算，存在已知误差（契约级别: estimated）"
+      ],
+      unavailable: [
+        "b-unavailable",
+        "数据源未提供",
+        "当前数据源未记录该项，系统不做猜测或补零（契约级别: unavailable）"
+      ]
     };
-    const pair = map[c] || map.unavailable;
-    return el("span", "badge " + pair[0], pair[1]);
+    const item = map[c] || map.unavailable;
+    const node = el("span", "badge " + item[0], item[1]);
+    node.title = item[2];
+    return node;
   }
 
   function fmtMetric(val, conf, suffix) {
@@ -337,19 +382,75 @@
     try {
       const data = await apiJson("/api/overview");
       const m = data.runtime_metrics || {};
+      const wm = data.web_runtime_metrics || {};
+      const ev = data.offline_eval_metrics || {};
+      const hasTtft = m.avg_ttft_ms !== null && m.avg_ttft_ms !== undefined;
+      const hasCache = m.aggregate_cache_hit_ratio !== null && m.aggregate_cache_hit_ratio !== undefined;
+      const hasAlert = (m.scan_error_count || 0) > 0 || (m.stale_session_count || 0) > 0;
+      const hasOfflineEval = ev.precision !== null && ev.precision !== undefined && ev.recall !== null && ev.recall !== undefined;
+      const warnBytes = m.db_size_warn_threshold_bytes || 524288000;
+
       const cards = [
-        ["实时运行 · 已采集会话", String(m.session_count || 0), "measured"],
-        ["实时运行 · Turn / Span", (m.turn_count || 0) + " / " + (m.span_count || 0), "measured"],
-        ["实时运行 · 平均 TTFT", m.avg_ttft_ms !== null ? (m.avg_ttft_ms + " ms") : "数据源未提供", m.avg_ttft_confidence],
-        ["实时运行 · 聚合缓存命中率", m.aggregate_cache_hit_ratio !== null ? ((m.aggregate_cache_hit_ratio * 100).toFixed(1) + "%") : "数据源未提供", m.aggregate_cache_confidence],
-        ["存储 · SQLite 体积", fmtBytes(m.db_size_bytes) + (m.db_size_warn ? " [建议清理]" : ""), "measured"],
-        ["扫描异常 / 失效证据", (m.scan_error_count || 0) + " 异常 / " + (m.stale_session_count || 0) + " 失效", "measured"]
+        {
+          label: "实时运行 · 已采集会话",
+          val: String(m.session_count || 0),
+          note: "本机 SQLite 已入库会话"
+        },
+        {
+          label: "实时运行 · Turn / Span",
+          val: (m.turn_count || 0) + " / " + (m.span_count || 0),
+          note: "累计对话轮次 / 调用链节点"
+        },
+        {
+          label: "实时运行 · 平均 TTFT",
+          val: hasTtft ? (m.avg_ttft_ms + " ms") : "数据源未提供",
+          conf: hasTtft ? m.avg_ttft_confidence : null,
+          note: hasTtft
+            ? (m.avg_ttft_sample_turns ? ("基于 " + m.avg_ttft_sample_turns + " 轮记录") : "")
+            : "本地离线日志未记录首字耗时"
+        },
+        {
+          label: "实时运行 · 聚合缓存命中率",
+          val: hasCache ? ((m.aggregate_cache_hit_ratio * 100).toFixed(1) + "%") : "数据源未提供",
+          conf: hasCache ? m.aggregate_cache_confidence : null,
+          note: hasCache
+            ? (m.aggregate_cache_sample_turns ? ("基于 " + m.aggregate_cache_sample_turns + " 轮记录") : "")
+            : "暂无含缓存计量的对话轮次"
+        },
+        {
+          label: "网页实时 · 捕获/排除/有效",
+          val: (wm.captured_requests || 0) + " / " + (wm.excluded_noise_requests || 0) + " / " + (wm.valid_sessions_parsed || 0),
+          note: "扩展实时计数 · 降级取消 " + (wm.degraded_cancellations || 0) + " 次"
+        },
+        {
+          label: "离线质量验收 · 准确率/召回率",
+          val: hasOfflineEval ? ((ev.precision * 100).toFixed(1) + "% / " + (ev.recall * 100).toFixed(1) + "%") : "待人工标注",
+          conf: hasOfflineEval ? "measured" : "unavailable",
+          note: hasOfflineEval ? ("样本数 " + (ev.labeled_sample_size || 0)) : "需人工标注样本，不以排除比例替代"
+        },
+        {
+          label: "存储 · SQLite 体积",
+          val: fmtBytes(m.db_size_bytes),
+          customBadge: m.db_size_warn ? ["b-partial", "建议清理"] : null,
+          note: "告警阈值 " + fmtBytes(warnBytes)
+        },
+        {
+          label: "扫描异常 / 失效证据",
+          val: (m.scan_error_count || 0) + " 异常 / " + (m.stale_session_count || 0) + " 失效",
+          customBadge: hasAlert ? ["b-stale", "需关注"] : null,
+          note: hasAlert ? "存在解析异常或源日志已变动" : "采集与源日志校验正常"
+        }
       ];
+
       cards.forEach(function(item) {
         const box = el("div", "stat-card");
-        box.appendChild(el("div", "stat-label", item[0]));
-        box.appendChild(el("div", "stat-val", item[1]));
-        box.appendChild(confBadge(item[2]));
+        box.appendChild(el("div", "stat-label", item.label));
+        box.appendChild(el("div", "stat-val", item.val));
+        const sub = el("div", "stat-sub");
+        if (item.conf) sub.appendChild(confBadge(item.conf));
+        if (item.customBadge) sub.appendChild(el("span", "badge " + item.customBadge[0], item.customBadge[1]));
+        if (item.note) sub.appendChild(el("span", "", item.note));
+        box.appendChild(sub);
         bar.appendChild(box);
       });
     } catch (e) {
@@ -1030,7 +1131,13 @@
         const box = el("div", "stat-card");
         box.appendChild(el("div", "stat-label", k[0]));
         box.appendChild(el("div", "stat-val", k[1]));
-        box.appendChild(confBadge(k[2]));
+        const sub = el("div", "stat-sub");
+        if (k[1] === "数据源未提供" || (k[2] || "unavailable") === "unavailable") {
+          sub.appendChild(el("span", "", "当前日志源未记录该项"));
+        } else {
+          sub.appendChild(confBadge(k[2]));
+        }
+        box.appendChild(sub);
         kpiGrid.appendChild(box);
       });
       head.appendChild(kpiGrid);
@@ -1045,13 +1152,13 @@
       const capTbl = el("table");
       const capH = el("tr");
       capH.appendChild(el("th", "", "计量/信息字段"));
-      capH.appendChild(el("th", "", "可信度默认级别"));
+      capH.appendChild(el("th", "", "数据来源口径"));
       capTbl.appendChild(capH);
       Object.keys(fields).forEach(function(fn) {
         const tr = el("tr");
-        tr.appendChild(el("td", "", fn));
+        tr.appendChild(el("td", "", CAP_FIELD_LABELS[fn] || fn));
         const td = el("td");
-        td.appendChild(confBadge(fields[fn]));
+        td.appendChild(confBadge(fields[fn], Boolean(CONTENT_CAP_FIELDS[fn])));
         tr.appendChild(td);
         capTbl.appendChild(tr);
       });
@@ -1077,11 +1184,11 @@
 
       // F3.3 Top N Raw Materials
       const topCard = el("div", "card");
-      topCard.appendChild(el("h3", "", "F3.3 原始材料体积 Top N 排行（按实测 byte_size 降序）"));
+      topCard.appendChild(el("h3", "", "F3.3 原始材料体积 Top N 排行（按实际可见字节数降序）"));
       topCard.appendChild(el("div", "muted", analysis.top_materials_disclaimer || ""));
       const mTbl = el("table");
       const mH = el("tr");
-      ["工具/来源", "位置", "可见字节数 (measured)", "完整度", "辅助 Token 估算", "操作"].forEach(function(h) {
+      ["工具/来源", "位置", "可见字节数（精确）", "完整度", "辅助 Token 估算", "操作"].forEach(function(h) {
         mH.appendChild(el("th", "", h));
       });
       mTbl.appendChild(mH);

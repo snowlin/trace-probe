@@ -1,0 +1,28 @@
+(function() {
+  "use strict";
+  const chk = document.getElementById("chk-enabled");
+  const inp = document.getElementById("inp-port");
+
+  async function refresh() {
+    const res = await chrome.storage.local.get(["tp_config", "tp_stats"]);
+    const cfg = (res && res.tp_config) || { enabled: true, port: 8765 };
+    const st = (res && res.tp_stats) || {};
+    chk.checked = cfg.enabled !== false;
+    inp.value = String(cfg.port || 8765);
+    document.getElementById("st-captured").textContent = String(st.captured_requests || 0);
+    document.getElementById("st-noise").textContent = String(st.excluded_noise_requests || 0);
+    document.getElementById("st-valid").textContent = String(st.valid_sessions_parsed || 0);
+    document.getElementById("st-degraded").textContent = String(st.degraded_cancellations || 0);
+    document.getElementById("st-err").textContent = st.last_error || "本地环回连接正常";
+  }
+
+  async function save() {
+    await chrome.storage.local.set({
+      tp_config: { enabled: chk.checked, port: Number(inp.value) || 8765 }
+    });
+  }
+
+  chk.addEventListener("change", save);
+  inp.addEventListener("change", save);
+  refresh();
+})();

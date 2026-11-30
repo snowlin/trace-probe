@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Trace-Probe Extension</title>
+<style>
+  body { width: 300px; margin: 0; padding: 12px; background: #0f172a; color: #e2e8f0; font-family: -apple-system, sans-serif; font-size: 12px; }
+  h1 { margin: 0 0 8px 0; font-size: 14px; color: #38bdf8; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0; }
+  .box { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 8px; margin-top: 8px; }
+  .muted { color: #94a3b8; font-size: 11px; }
+  input[type="number"] { width: 76px; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; padding: 3px 6px; }
+</style>
+</head>
+<body>
+  <h1>Trace-Probe 网页旁路采集</h1>
+  <div class="row">
+    <label><input type="checkbox" id="chk-enabled" checked /> 启用本地旁路采集</label>
+    <span>127.0.0.1:<input type="number" id="inp-port" value="8765" min="1024" max="65535" /></span>
+  </div>
+  <div class="box">
+    <div><strong>实时运行状态（自动统计）</strong></div>
+    <div class="row"><span>已捕获请求</span><strong id="st-captured">0</strong></div>
+    <div class="row"><span>已排除噪声</span><strong id="st-noise">0</strong></div>
+    <div class="row"><span>有效会话解析</span><strong id="st-valid">0</strong></div>
+    <div class="row"><span>背压降级取消</span><strong id="st-degraded">0</strong></div>
+    <div class="muted" id="st-err"></div>
+  </div>
+  <div class="box muted">
+    <strong>能力边界说明（F2.2/F2.5）：</strong>仅支持单标签页 fetch+SSE，仅上报本机 127.0.0.1；不含真实服务端 Token/缓存命中率。准确率与召回率需离线人工标注验收，不由排除比例替代。
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

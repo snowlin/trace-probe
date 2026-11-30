@@ -1,0 +1,145 @@
+/**
+ * Node.js v24 real Web Streams tests for Chrome MV3 extension (PRD v1.4 F2.2 / F2.3 / F7):
+ * 1. ReadableStream.tee() error isolation: branch 2 throws -> branch 1 completes 100% intact.
+ * 2. Backpressure cap explicitly invokes reader.cancel() (stop analyzing != stop consuming).
+ * 3. REAL LONG STREAM (30 MB, 600 x 50 KB chunks) memory & zero-block verification.
+ * 4. Evidence-driven noise filter (no 3s TTFT cutoff; rejects heartbeats/[DONE]/telemetry).
+ */
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const core = require("../extension/stream_core.js");
+
+const encoder = new TextEncoder();
+
+async function testBranch2ErrorIsolation() {
+  const chunks = [
+    'data: {"delta":{"text":"Hello "}}\n\n',
+    'data: {"delta":{"text":"world"}}\n\n',
+    'data: [DONE]\n\n'
+  ];
+  const src = new ReadableStream({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(encoder.encode(c));
+      controller.close();
+    }
+  });
+  const [branch1, branch2] = src.tee();
+
+  // Branch 2 deliberately throws on chunk 2
+  const probePromise = core.consumeTeeBranchSafely(branch2, {
+    simulateErrorOnChunk: 2
+  });
+
+  // Branch 1 (host page rendering) must read all bytes without throwing
+  const pageReader = branch1.getReader();
+  const received = [];
+  while (true) {
+    const { done, value } = await pageReader.read();
+    if (done) break;
+    received.push(new TextDecoder().decode(value));
+  }
+  const probeRes = await probePromise;
+
+  assert.equal(received.join(""), chunks.join(""));
+  assert.equal(probeRes.degraded, true);
+  assert.equal(probeRes.cancelCalled, true, "Branch 2 error MUST call reader.cancel()");
+  console.log("PASS testBranch2ErrorIsolation");
+}
+
+async function testRealLongStream30MBBackpressureCancel() {
+  const CHUNK_SIZE = 50 * 1024; // 50 KB
+  const TOTAL_CHUNKS = 600;     // 30 MB real stream
+  const expectedBytes = CHUNK_SIZE * TOTAL_CHUNKS;
+  const payloadChunk = new Uint8Array(CHUNK_SIZE).fill(65); // 'A'
+
+  let idx = 0;
+  const src = new ReadableStream({
+    pull(controller) {
+      if (idx >= TOTAL_CHUNKS) {
+        controller.close();
+        return;
+      }
+      idx += 1;
+      controller.enqueue(payloadChunk);
+    }
+  });
+
+  const [branch1, branch2] = src.tee();
+  const heapBeforeMB = process.memoryUsage().heapUsed / (1024 * 1024);
+
+  // Branch 2 caps at 256 KB and MUST call reader.cancel() immediately when hit
+  const probePromise = core.consumeTeeBranchSafely(branch2, {
+    maxBytes: 256 * 1024
+  });
+
+  // Branch 1 consumes full 30 MB like host page rendering
+  const pageReader = branch1.getReader();
+  let pageBytes = 0;
+  while (true) {
+    const { done, value } = await pageReader.read();
+    if (done) break;
+    pageBytes += value.byteLength;
+  }
+
+  const probeRes = await probePromise;
+  const heapAfterMB = process.memoryUsage().heapUsed / (1024 * 1024);
+  const heapDeltaMB = heapAfterMB - heapBeforeMB;
+
+  assert.equal(pageBytes, expectedBytes, "Host page branch must receive full 30 MB");
+  assert.equal(probeRes.degraded, true);
+  assert.equal(probeRes.degradedReason, "max_bytes_exceeded");
+  assert.equal(probeRes.cancelCalled, true, "Backpressure MUST call reader.cancel()");
+  assert.equal(probeRes.totalBytes, 256 * 1024);
+  assert.ok(heapDeltaMB < 40, `Expected bounded heap delta (<40MB), got ${heapDeltaMB.toFixed(2)}MB`);
+  console.log(
+    `PASS testRealLongStream30MBBackpressureCancel (stream=30.0MB, probe_capped=${probeRes.totalBytes}B, cancel=${probeRes.cancelCalled}, heap_delta=${heapDeltaMB.toFixed(2)}MB)`
+  );
+}
+
+async function testEvidenceDrivenNoiseFilterAndSseParser() {
+  // Telemetry & static assets rejected
+  assert.equal(core.evaluateEvidence("https://chatgpt.com/assets/app.js", "application/javascript", "").valid, false);
+  assert.equal(core.evaluateEvidence("https://chatgpt.com/ces/v1/t", "application/json", '{"ok":true}').valid, false);
+
+  // Heartbeat / [DONE]-only SSE rejected
+  assert.equal(
+    core.evaluateEvidence("https://chatgpt.com/backend-api/conversation", "text/event-stream", "data: [DONE]\n\ndata: ping\n\n").valid,
+    false
+  );
+
+  // Valid Claude SSE accepted regardless of slow TTFT (no 3s cutoff)
+  const claudeSse = [
+    'data: {"type":"message_start","model":"claude-sonnet-4"}',
+    'data: {"type":"content_block_delta","delta":{"thinking":"Thinking..."}}',
+    'data: {"type":"content_block_delta","delta":{"text":"Answer part 1 "}}',
+    'data: {"type":"content_block_delta","delta":{"text":"and part 2."}}',
+    'data: [DONE]'
+  ].join("\n");
+  const ev = core.evaluateEvidence("https://claude.ai/api/organizations/1/chat_conversations/2/completion", "text/event-stream", claudeSse);
+  assert.equal(ev.valid, true);
+  assert.equal(ev.kind, "sse");
+
+  const extracted = core.extractSseContent(claudeSse);
+  assert.equal(extracted.model, "claude-sonnet-4");
+  assert.equal(extracted.thinking, "Thinking...");
+  assert.equal(extracted.assistant_output, "Answer part 1 and part 2.");
+  assert.equal(core.detectWebSource("https://claude.ai/api/x"), "web_claude");
+  assert.equal(core.detectWebSource("https://chatgpt.com/backend-api/conversation"), "web_chatgpt");
+  assert.equal(core.detectWebSource("https://gemini.google.com/api"), "web_gemini");
+
+  // Header whitelist drops credentials
+  const safeH = core.filterSafeHeaders({
+    "Content-Type": "text/event-stream",
+    "Authorization": "Bearer secret",
+    "Set-Cookie": "sid=123"
+  });
+  assert.deepEqual(safeH, { "content-type": "text/event-stream" });
+  console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
+}
+
+await testBranch2ErrorIsolation();
+await testRealLongStream30MBBackpressureCancel();
+await testEvidenceDrivenNoiseFilterAndSseParser();
+console.log("ALL EXTENSION STREAM TESTS PASSED");
