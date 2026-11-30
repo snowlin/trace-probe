@@ -51,7 +51,8 @@
       if (data.kind === "metric_noise") {
         chrome.runtime.sendMessage({
           type: "tp_metric_noise",
-          degraded: Boolean(data.degraded)
+          degraded: Boolean(data.degraded),
+          diag: typeof data.diag === "string" ? data.diag.slice(0, 200) : ""
         }).catch(function() {});
         return;
       }

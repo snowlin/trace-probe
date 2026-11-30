@@ -103,8 +103,12 @@
     let bestConversationId = "";
 
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line.startsWith("[")) continue;
+      let line = lines[i].trim();
+      if (!line || !line.includes("wrb.fr")) continue;
+      // Strip optional batchexecute byte-length prefix before '[' (e.g. "123[[...")
+      const bracketIdx = line.indexOf("[");
+      if (bracketIdx < 0) continue;
+      if (bracketIdx > 0) line = line.slice(bracketIdx);
       try {
         const outer = JSON.parse(line);
         if (!Array.isArray(outer)) continue;
@@ -122,9 +126,14 @@
           if (Array.isArray(inner[4])) {
             for (let c = 0; c < inner[4].length; c++) {
               const cand = inner[4][c];
-              if (Array.isArray(cand) && Array.isArray(cand[1]) && typeof cand[1][0] === "string") {
-                if (cand[1][0].length >= bestAnswer.length) {
-                  bestAnswer = cand[1][0];
+              if (!Array.isArray(cand)) continue;
+              if (typeof cand[1] === "string" && cand[1].length >= bestAnswer.length) {
+                bestAnswer = cand[1];
+              } else if (Array.isArray(cand[1])) {
+                for (let sIdx = 0; sIdx < cand[1].length; sIdx++) {
+                  if (typeof cand[1][sIdx] === "string" && cand[1][sIdx].length >= bestAnswer.length) {
+                    bestAnswer = cand[1][sIdx];
+                  }
                 }
               }
             }

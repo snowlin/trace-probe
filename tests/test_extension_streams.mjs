@@ -157,15 +157,15 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
   assert.equal(gptExt.conversation_id, "conv_xyz");
   assert.equal(gptExt.assistant_output, "Hello ChatGPT");
 
-  // Gemini Web StreamGenerate batchexecute protocol + f.req prompt extraction
+  // Gemini Web StreamGenerate batchexecute protocol + f.req prompt extraction (including inline byte-length prefix)
   const geminiInner = JSON.stringify([
     null,
     ["c_gem12345", "r_001"],
     null,
     null,
-    [["rc_1", ["Here are X search operators for AI roles."]]]
+    [["rc_1", [null, "Here are X search operators for AI roles."]]]
   ]);
-  const geminiResp = ")]}'\n\n128\n" + JSON.stringify([["wrb.fr", null, geminiInner]]) + "\n";
+  const geminiResp = ")]}'\n\n128" + JSON.stringify([["wrb.fr", null, geminiInner]]) + "\n";
   const gemUrl = "https://gemini.google.com/_/BardChatUi/data/assistant.lamda.FrontendService/StreamGenerate?bl=boq";
   const gemEv = core.evaluateEvidence(gemUrl, "application/json; charset=utf-8", geminiResp);
   assert.equal(gemEv.valid, true);

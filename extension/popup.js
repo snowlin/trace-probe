@@ -15,6 +15,7 @@
     document.getElementById("st-valid").textContent = String(st.valid_sessions_parsed || 0);
     document.getElementById("st-degraded").textContent = String(st.degraded_cancellations || 0);
     document.getElementById("st-err").textContent = st.last_error || "本地环回连接正常";
+    document.getElementById("st-diag").textContent = st.last_diag ? ("最近排除候选: " + st.last_diag) : "";
   }
 
   async function save() {

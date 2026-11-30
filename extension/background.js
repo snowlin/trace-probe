@@ -44,6 +44,7 @@ async function persistStats(delta) {
       degraded_cancellations: 0,
       hooked_frames: 0,
       last_hook_origin: "",
+      last_diag: "",
       last_error: ""
     };
     cur.captured_requests += delta.captured_requests || 0;
@@ -53,6 +54,7 @@ async function persistStats(delta) {
     cur.degraded_cancellations += delta.degraded_cancellations || 0;
     cur.hooked_frames = (cur.hooked_frames || 0) + (delta.hooked_frames || 0);
     if (delta.last_hook_origin !== undefined) cur.last_hook_origin = delta.last_hook_origin;
+    if (delta.last_diag) cur.last_diag = delta.last_diag;
     if (delta.last_error !== undefined) cur.last_error = delta.last_error;
     await chrome.storage.local.set({ tp_stats: cur });
   } catch (_e) {}
@@ -194,6 +196,7 @@ chrome.runtime.onMessage.addListener(function(msg, _sender, sendResponse) {
     pendingDelta.captured_requests += 1;
     pendingDelta.excluded_noise_requests += 1;
     if (msg.degraded) pendingDelta.degraded_cancellations += 1;
+    if (msg.diag) persistStats({ last_diag: msg.diag });
     scheduleFlush();
     sendResponse({ ok: true });
     return;

@@ -96,7 +96,15 @@
   function emitEvaluatedResponse(meta) {
     const evCheck = core.evaluateEvidence(meta.fullUrl, meta.contentType, meta.rawText);
     if (!evCheck.valid) {
-      postToBridge({ kind: "metric_noise", degraded: Boolean(meta.degraded) });
+      let diag = "";
+      try {
+        const u = new URL(meta.fullUrl);
+        diag = (meta.method || "REQ") + " " + u.host + u.pathname.slice(0, 64) +
+          " | ct=" + String(meta.contentType || "").split(";")[0] +
+          " | " + (evCheck.reason || "invalid") +
+          " | len=" + String((meta.rawText || "").length);
+      } catch (_e) {}
+      postToBridge({ kind: "metric_noise", degraded: Boolean(meta.degraded), diag: diag });
       return;
     }
 
@@ -213,6 +221,7 @@
 
           emitEvaluatedResponse({
             fullUrl: fullUrl,
+            method: (init && init.method) ? String(init.method).toUpperCase() : ((typeof Request !== "undefined" && input instanceof Request) ? input.method : "GET"),
             contentType: contentType,
             rawText: result.rawText,
             userPrompt: userPrompt,
@@ -265,7 +274,8 @@
           this.addEventListener("progress", function() {
             try {
               chunkCount += 1;
-              if (ttftMs === null && this.responseText && this.responseText.length > 0) {
+              const rt = this.responseType || "";
+              if (ttftMs === null && (rt === "" || rt === "text") && this.responseText && this.responseText.length > 0) {
                 ttftMs = Math.max(0, Date.now() - startedMs);
               }
             } catch (_e) {}
@@ -274,10 +284,17 @@
           this.addEventListener("loadend", function() {
             try {
               const ct = this.getResponseHeader ? (this.getResponseHeader("content-type") || "") : "";
-              const rawText = typeof this.responseText === "string" ? this.responseText : "";
+              const rt = this.responseType || "";
+              let rawText = "";
+              if (rt === "" || rt === "text") {
+                rawText = typeof this.responseText === "string" ? this.responseText : "";
+              } else if (rt === "arraybuffer" && this.response instanceof ArrayBuffer) {
+                rawText = new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(this.response, 0, Math.min(this.response.byteLength, 512 * 1024)));
+              }
               const capped = rawText.length > 512 * 1024;
               emitEvaluatedResponse({
                 fullUrl: fullUrl,
+                method: this.__tp_method || "XHR",
                 contentType: ct,
                 rawText: capped ? rawText.slice(0, 512 * 1024) : rawText,
                 userPrompt: userPrompt,
