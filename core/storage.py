@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,68 @@ from core.schema import (
 
 DEFAULT_DB_PATH = Path.home() / ".trace-probe" / "traces.db"
 DB_SIZE_WARN_BYTES = 200 * 1024 * 1024  # 200 MB soft warning threshold (F5)
+
+
+_SKILL_MD_RE = re.compile(r"skills[/\\]([a-zA-Z0-9._-]{1,64})[/\\]SKILL\.md", re.IGNORECASE)
+_SLASH_CMD_META_RE = re.compile(r"^/([a-zA-Z0-9_-]{1,64})\s+is a \[Slash Command\]", re.MULTILINE)
+_SKILL_TAG_RE = re.compile(r"<skill>\s*<name>([a-zA-Z0-9._-]{1,64})</name>", re.IGNORECASE)
+_USER_SLASH_SKILL_RE = re.compile(r"(?:^|\s)/([a-zA-Z][a-zA-Z0-9_-]{1,48})(?=\s|$)")
+_USER_DOLLAR_SKILL_RE = re.compile(r"(?:^|\s)\$([a-z][a-z0-9_-]{1,48})(?=\s|$)")
+_SKILL_TOOL_NAMES = frozenset({"skill", "use_skill", "load_skill", "invoke_skill"})
+
+
+def _append_unique(target: List[str], seen: set, name: str) -> None:
+    clean = name.strip()
+    if clean and clean not in seen:
+        seen.add(clean)
+        target.append(clean)
+
+
+def _extract_skills_from_user_text(raw_text: str, user_input: str = "") -> List[str]:
+    """Extract invoked skill names from raw user prompt / host metadata / explicit triggers."""
+    skills: List[str] = []
+    seen: set = set()
+    for text in (raw_text, user_input):
+        if not text:
+            continue
+        for m in _SKILL_MD_RE.finditer(text):
+            _append_unique(skills, seen, m.group(1))
+        for m in _SLASH_CMD_META_RE.finditer(text):
+            _append_unique(skills, seen, m.group(1))
+        for m in _SKILL_TAG_RE.finditer(text):
+            _append_unique(skills, seen, m.group(1))
+    # Explicit /skill or $skill triggers in clean user_input
+    if user_input:
+        for m in _USER_SLASH_SKILL_RE.finditer(user_input):
+            _append_unique(skills, seen, m.group(1))
+        for m in _USER_DOLLAR_SKILL_RE.finditer(user_input):
+            _append_unique(skills, seen, m.group(1))
+    return skills
+
+
+def _extract_skills_from_tool_call(name: str, payload: Any, payload_json: str) -> List[str]:
+    """Extract skill names loaded via dedicated Skill tools or SKILL.md file reads/commands."""
+    skills: List[str] = []
+    seen: set = set()
+    lname = (name or "").strip().lower()
+    if lname in _SKILL_TOOL_NAMES and isinstance(payload, dict):
+        args = payload.get("arguments")
+        if isinstance(args, str):
+            args = _safe_json_loads(args)
+        candidates = [args, payload]
+        for obj in candidates:
+            if isinstance(obj, dict):
+                for key in ("skill", "skill_name", "name"):
+                    val = obj.get(key)
+                    if isinstance(val, str) and val.strip():
+                        _append_unique(skills, seen, val.strip().lstrip("/$"))
+                        break
+    raw = payload_json or ""
+    if not raw and isinstance(payload, dict):
+        raw = json.dumps(payload, ensure_ascii=False)
+    for m in _SKILL_MD_RE.finditer(raw):
+        _append_unique(skills, seen, m.group(1))
+    return skills
 
 
 def _utc_now_iso() -> str:
@@ -757,14 +820,36 @@ class TraceStorage:
 
             turns_out: List[Dict[str, Any]] = []
             turn_cliff_points: List[Dict[str, Any]] = []
+            session_skills: List[str] = []
+            session_skills_seen: set = set()
 
             for tr in t_rows:
                 turn = dict(tr)
                 t_spans = spans_by_turn.get(turn["turn_id"], [])
                 turn["spans"] = t_spans
+                turn_skills: List[str] = []
+                turn_skills_seen: set = set()
+
+                for sk in _extract_skills_from_user_text("", str(turn.get("user_input") or "")):
+                    _append_unique(turn_skills, turn_skills_seen, sk)
 
                 mc_inputs: List[int] = []
                 for sp in t_spans:
+                    if sp["kind"] == SpanKind.USER:
+                        p = sp["payload"] if isinstance(sp["payload"], dict) else {}
+                        raw_u = str(p.get("content") or sp.get("payload_json") or "")
+                        for sk in _extract_skills_from_user_text(raw_u, str(turn.get("user_input") or "")):
+                            _append_unique(turn_skills, turn_skills_seen, sk)
+                    elif sp["kind"] == SpanKind.TOOL_CALL:
+                        sp_skills = _extract_skills_from_tool_call(
+                            str(sp.get("name") or ""),
+                            sp.get("payload"),
+                            str(sp.get("payload_json") or ""),
+                        )
+                        if sp_skills:
+                            sp["skills"] = sp_skills
+                            for sk in sp_skills:
+                                _append_unique(turn_skills, turn_skills_seen, sk)
                     if sp["kind"] == SpanKind.MODEL_CALL and sp["evidence_status"] == EvidenceStatus.VALID:
                         call_seq += 1
                         p = sp["payload"] if isinstance(sp["payload"], dict) else {}
@@ -831,6 +916,9 @@ class TraceStorage:
                 turn["context_delta_tokens"] = (
                     (mc_inputs[-1] - mc_inputs[0]) if len(mc_inputs) >= 2 else None
                 )
+                turn["skills"] = turn_skills
+                for sk in turn_skills:
+                    _append_unique(session_skills, session_skills_seen, sk)
                 turns_out.append(turn)
 
                 turn_cliff_points.append({
@@ -867,6 +955,7 @@ class TraceStorage:
                 session.get("total_input_tokens"),
                 session.get("total_cached_tokens"),
             )
+            session["skills"] = session_skills
 
             # Stage 2 shared cross-turn repetition analysis (F3.3 Layers 1 & 2)
             repetition = analyze_repetitions(turns_out)
