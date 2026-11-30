@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from adapters.antigravity import AntigravityAdapter
 from adapters.base import BaseLogAdapter, read_raw_line_at_offset
 from adapters.codex import CodexAdapter
+from adapters.workbuddy import WorkBuddyAdapter
 from core.exporter import estimate_export_size, export_session_html
 from core.storage import DEFAULT_DB_PATH, TraceStorage
 
@@ -429,6 +430,8 @@ def create_server(
     agy_files: Optional[Sequence[Path]] = None,
     codex_roots: Optional[Sequence[Path]] = None,
     codex_files: Optional[Sequence[Path]] = None,
+    workbuddy_roots: Optional[Sequence[Path]] = None,
+    workbuddy_files: Optional[Sequence[Path]] = None,
     poll_interval: float = 2.0,
     initial_scan: bool = True,
 ) -> TraceProbeHTTPServer:
@@ -437,6 +440,7 @@ def create_server(
     adapters: List[BaseLogAdapter] = [
         AntigravityAdapter(storage=storage, roots=agy_roots, explicit_files=agy_files),
         CodexAdapter(storage=storage, roots=codex_roots, explicit_files=codex_files),
+        WorkBuddyAdapter(storage=storage, roots=workbuddy_roots, explicit_files=workbuddy_files),
     ]
     app = TraceProbeApp(storage=storage, adapters=adapters, poll_interval=poll_interval)
     if initial_scan:
@@ -454,6 +458,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--agy-file", type=Path, action="append", default=None, help="Explicit Antigravity transcript.jsonl path")
     parser.add_argument("--codex-root", type=Path, action="append", default=None, help="Custom Codex sessions root")
     parser.add_argument("--codex-file", type=Path, action="append", default=None, help="Explicit Codex rollout JSONL path")
+    parser.add_argument("--workbuddy-root", type=Path, action="append", default=None, help="Custom WorkBuddy projects root")
+    parser.add_argument("--workbuddy-file", type=Path, action="append", default=None, help="Explicit WorkBuddy session JSONL path")
     parser.add_argument("--poll-interval", type=float, default=2.0, help="Background poll interval seconds (0=off)")
     parser.add_argument("--no-initial-scan", action="store_true", help="Skip synchronous startup scan")
     args = parser.parse_args(argv)
@@ -466,6 +472,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         agy_files=args.agy_file,
         codex_roots=args.codex_root,
         codex_files=args.codex_file,
+        workbuddy_roots=args.workbuddy_root,
+        workbuddy_files=args.workbuddy_file,
         poll_interval=args.poll_interval,
         initial_scan=not args.no_initial_scan,
     )
