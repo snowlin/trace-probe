@@ -1,11 +1,12 @@
 /**
- * Shared pure stream-consumption, evidence-driven noise filter, and SSE parser
+ * Shared pure stream-consumption, evidence-driven noise filter, and SSE / Gemini parser
  * used by Chrome MV3 interceptor.js AND Node.js v24 automated tests (PRD v1.4 F2.2/F2.3).
  */
 (function(globalScope) {
   "use strict";
 
-  const NOISE_PATH_RE = /(\.(js|css|png|jpg|jpeg|webp|svg|woff2?|ico|map)(\?|$)|\/(telemetry|analytics|metrics|ces\/|sentinel|heartbeat|ping|auth\/session|statsig|datadog|sentry|ab\.chatgpt|logging))/i;
+  const NOISE_PATH_RE = /(\.(js|css|png|jpg|jpeg|webp|svg|woff2?|ico|map)(\?|$)|\/(telemetry|analytics|metrics|ces\/|sentinel|heartbeat|ping|auth\/session|statsig|datadog|sentry|ab\.chatgpt|logging|log\?))/i;
+  const GEMINI_STREAM_RE = /(StreamGenerate|assistant\.lamda\.FrontendService|BardChatUi\/data\/)/i;
 
   const ALLOWED_RESPONSE_HEADERS = new Set([
     "content-type",
@@ -14,10 +15,20 @@
     "cache-control"
   ]);
 
-  function detectWebSource(urlStr) {
+  function resolveUrl(urlStr, baseHref) {
+    if (!urlStr || typeof urlStr !== "string") return "";
     try {
-      const host = new URL(urlStr).hostname.toLowerCase();
-      if (host === "chatgpt.com" || host.endsWith(".chatgpt.com")) return "web_chatgpt";
+      return baseHref ? new URL(urlStr, baseHref).href : new URL(urlStr).href;
+    } catch (_e) {
+      return urlStr;
+    }
+  }
+
+  function detectWebSource(urlStr, baseHref) {
+    try {
+      const full = resolveUrl(urlStr, baseHref);
+      const host = new URL(full).hostname.toLowerCase();
+      if (host === "chatgpt.com" || host.endsWith(".chatgpt.com") || host === "chat.openai.com") return "web_chatgpt";
       if (host === "claude.ai" || host.endsWith(".claude.ai")) return "web_claude";
       if (host === "gemini.google.com") return "web_gemini";
       return "web_custom";
@@ -29,6 +40,10 @@
   function isNoiseUrl(urlStr) {
     if (!urlStr || typeof urlStr !== "string") return true;
     return NOISE_PATH_RE.test(urlStr);
+  }
+
+  function isGeminiStreamUrl(urlStr) {
+    return typeof urlStr === "string" && GEMINI_STREAM_RE.test(urlStr);
   }
 
   function filterSafeHeaders(headersObj) {
@@ -49,11 +64,75 @@
   }
 
   /**
+   * Extract user prompt from Gemini's `f.req=...` form-urlencoded request body.
+   */
+  function extractGeminiPrompt(bodyStr) {
+    if (!bodyStr || typeof bodyStr !== "string") return "";
+    try {
+      const params = new URLSearchParams(bodyStr);
+      const freq = params.get("f.req");
+      if (!freq) return "";
+      const outer = JSON.parse(freq);
+      if (Array.isArray(outer) && typeof outer[1] === "string") {
+        const inner = JSON.parse(outer[1]);
+        if (Array.isArray(inner) && Array.isArray(inner[0]) && typeof inner[0][0] === "string") {
+          return inner[0][0].slice(0, 8000);
+        }
+      }
+    } catch (_e) {}
+    return "";
+  }
+
+  /**
+   * Parse Gemini StreamGenerate `)]}'\n\n<len>\n[["wrb.fr",null,"<innerJson>"]]` response.
+   */
+  function extractGeminiContent(rawText) {
+    const text = String(rawText || "");
+    const lines = text.split(/\r?\n/);
+    let bestAnswer = "";
+    let bestConversationId = "";
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line.startsWith("[")) continue;
+      try {
+        const outer = JSON.parse(line);
+        if (!Array.isArray(outer)) continue;
+        for (let j = 0; j < outer.length; j++) {
+          const item = outer[j];
+          if (!Array.isArray(item) || item[0] !== "wrb.fr" || typeof item[2] !== "string") continue;
+          const inner = JSON.parse(item[2]);
+          if (!Array.isArray(inner)) continue;
+
+          // Conversation ID typically at inner[1][0] (e.g. "c_xxxx")
+          if (Array.isArray(inner[1]) && typeof inner[1][0] === "string" && inner[1][0].startsWith("c_")) {
+            bestConversationId = inner[1][0];
+          }
+          // Candidates array typically at inner[4]: [[candId, [markdownText, ...], ...]]
+          if (Array.isArray(inner[4])) {
+            for (let c = 0; c < inner[4].length; c++) {
+              const cand = inner[4][c];
+              if (Array.isArray(cand) && Array.isArray(cand[1]) && typeof cand[1][0] === "string") {
+                if (cand[1][0].length >= bestAnswer.length) {
+                  bestAnswer = cand[1][0];
+                }
+              }
+            }
+          }
+        }
+      } catch (_e) {}
+    }
+
+    return {
+      model: "",
+      assistant_output: bestAnswer,
+      thinking: "",
+      conversation_id: bestConversationId
+    };
+  }
+
+  /**
    * PRD v1.4 F2.3 evidence-driven validity classification (NO 3-second TTFT timeout).
-   * Valid if:
-   * 1. URL is not in static/telemetry noise patterns;
-   * 2. Content-Type is text/event-stream with at least one non-[DONE], non-empty data: frame,
-   *    OR JSON body containing known dialog fields (role / content / delta / message).
    */
   function evaluateEvidence(urlStr, contentType, rawText) {
     if (isNoiseUrl(urlStr)) {
@@ -62,6 +141,15 @@
     const ct = String(contentType || "").toLowerCase();
     const text = String(rawText || "");
 
+    // Gemini StreamGenerate batchexecute protocol (starts with )]}' and contains "wrb.fr")
+    if (isGeminiStreamUrl(urlStr) && text.includes("wrb.fr")) {
+      const extracted = extractGeminiContent(text);
+      if (extracted.assistant_output) {
+        return { valid: true, kind: "gemini_batchexecute", frames: 1 };
+      }
+      return { valid: false, reason: "gemini_non_generation_rpc" };
+    }
+
     if (ct.includes("text/event-stream")) {
       const lines = text.split(/\r?\n/);
       let meaningfulDataFrames = 0;
@@ -69,7 +157,7 @@
         const line = lines[i].trim();
         if (!line.startsWith("data:")) continue;
         const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]" || payload === "{}" || payload === "ping") {
+        if (!payload || payload === "[DONE]" || payload === "{}" || payload === "ping" || payload === '"v1"') {
           continue;
         }
         meaningfulDataFrames += 1;
@@ -102,6 +190,7 @@
     const assistantParts = [];
     const thinkingParts = [];
     let model = "";
+    let conversationId = "";
     let lastFullText = "";
 
     for (let i = 0; i < lines.length; i++) {
@@ -112,9 +201,45 @@
       try {
         const obj = JSON.parse(body);
         if (!obj || typeof obj !== "object") continue;
+
         if (!model && typeof obj.model === "string") model = obj.model;
-        if (!model && obj.message && obj.message.metadata && obj.message.metadata.model_slug) {
-          model = String(obj.message.metadata.model_slug);
+        if (!conversationId && typeof obj.conversation_id === "string") conversationId = obj.conversation_id;
+
+        // ChatGPT v1 delta encoding: {"v": {"conversation_id": ..., "message": ...}}
+        const msgObj = obj.message || (obj.v && typeof obj.v === "object" && obj.v.message ? obj.v.message : null);
+        if (obj.v && typeof obj.v === "object" && !conversationId && typeof obj.v.conversation_id === "string") {
+          conversationId = obj.v.conversation_id;
+        }
+        if (msgObj && msgObj.metadata && msgObj.metadata.model_slug && !model) {
+          model = String(msgObj.metadata.model_slug);
+        }
+        if (msgObj && msgObj.content && Array.isArray(msgObj.content.parts)) {
+          const role = msgObj.author && msgObj.author.role;
+          if (!role || role === "assistant") {
+            const joined = msgObj.content.parts.filter(function(x) { return typeof x === "string"; }).join("");
+            if (joined) lastFullText = joined;
+          }
+        }
+
+        // ChatGPT v1 patch array: {"o": "patch", "v": [{"p": "/message/content/parts/0", "o": "append", "v": "..."}]}
+        if (obj.o === "patch" && Array.isArray(obj.v)) {
+          for (let pIdx = 0; pIdx < obj.v.length; pIdx++) {
+            const patch = obj.v[pIdx];
+            if (patch && typeof patch.v === "string" && (patch.o === "append" || patch.o === "add")) {
+              if (!patch.p || String(patch.p).includes("/content/parts")) {
+                assistantParts.push(patch.v);
+              } else if (String(patch.p).includes("thought")) {
+                thinkingParts.push(patch.v);
+              }
+            }
+          }
+        } else if (obj.o === "append" && typeof obj.v === "string") {
+          if (!obj.p || String(obj.p).includes("/content/parts")) {
+            assistantParts.push(obj.v);
+          }
+        } else if (typeof obj.v === "string" && !obj.o && !obj.type) {
+          // Bare ChatGPT delta shorthand: {"v": "token"}
+          assistantParts.push(obj.v);
         }
 
         // Claude SSE delta
@@ -122,37 +247,27 @@
           if (typeof obj.delta.text === "string") assistantParts.push(obj.delta.text);
           if (typeof obj.delta.thinking === "string") thinkingParts.push(obj.delta.thinking);
         }
+
         // OpenAI choices delta
         if (Array.isArray(obj.choices) && obj.choices[0] && obj.choices[0].delta) {
           const d = obj.choices[0].delta;
           if (typeof d.content === "string") assistantParts.push(d.content);
           if (typeof d.reasoning_content === "string") thinkingParts.push(d.reasoning_content);
         }
-        // ChatGPT web progressive full message.content.parts
-        if (obj.message && obj.message.content && Array.isArray(obj.message.content.parts)) {
-          const joined = obj.message.content.parts.filter(function(x) { return typeof x === "string"; }).join("");
-          if (joined) lastFullText = joined;
-        }
-        // ChatGPT v1 delta patch string
-        if (obj.o === "append" && typeof obj.v === "string") {
-          assistantParts.push(obj.v);
-        }
-      } catch (_e) {
-        // Non-JSON data frame ignored safely
-      }
+      } catch (_e) {}
     }
 
     const assistantText = assistantParts.length > 0 ? assistantParts.join("") : lastFullText;
     return {
       model: model,
       assistant_output: assistantText,
-      thinking: thinkingParts.join("")
+      thinking: thinkingParts.join(""),
+      conversation_id: conversationId
     };
   }
 
   /**
    * Consume a ReadableStream tee() branch safely with strict backpressure cancellation (PRD v1.4 F2.2).
-   * CRITICAL: Stopping analysis MUST call reader.cancel() so the WHATWG tee() branch releases buffers.
    */
   async function consumeTeeBranchSafely(branchStream, opts) {
     const options = opts || {};
@@ -250,9 +365,13 @@
   }
 
   const api = {
+    resolveUrl: resolveUrl,
     detectWebSource: detectWebSource,
     isNoiseUrl: isNoiseUrl,
+    isGeminiStreamUrl: isGeminiStreamUrl,
     filterSafeHeaders: filterSafeHeaders,
+    extractGeminiPrompt: extractGeminiPrompt,
+    extractGeminiContent: extractGeminiContent,
     evaluateEvidence: evaluateEvidence,
     extractSseContent: extractSseContent,
     consumeTeeBranchSafely: consumeTeeBranchSafely

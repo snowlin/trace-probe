@@ -15,6 +15,7 @@
   "host_permissions": [
     "http://127.0.0.1/*",
     "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
     "https://claude.ai/*",
     "https://gemini.google.com/*"
   ],
@@ -35,6 +36,7 @@
     {
       "matches": [
         "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
         "https://claude.ai/*",
         "https://gemini.google.com/*"
       ],
@@ -43,11 +45,13 @@
         "interceptor.js"
       ],
       "run_at": "document_start",
+      "all_frames": true,
       "world": "MAIN"
     },
     {
       "matches": [
         "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
         "https://claude.ai/*",
         "https://gemini.google.com/*"
       ],
@@ -55,6 +59,7 @@
         "bridge.js"
       ],
       "run_at": "document_start",
+      "all_frames": true,
       "world": "ISOLATED"
     }
   ]

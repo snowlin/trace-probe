@@ -136,6 +136,51 @@ async function testEvidenceDrivenNoiseFilterAndSseParser() {
     "Set-Cookie": "sid=123"
   });
   assert.deepEqual(safeH, { "content-type": "text/event-stream" });
+
+  // Relative URL resolution (e.g. fetch("/backend-api/f/conversation") inside ChatGPT iframe)
+  assert.equal(
+    core.detectWebSource("/backend-api/f/conversation", "https://chatgpt.com/c/abc"),
+    "web_chatgpt"
+  );
+
+  // ChatGPT v1 JSON Patch SSE format
+  const gptPatchSse = [
+    'data: {"v":{"conversation_id":"conv_xyz","message":{"author":{"role":"assistant"},"metadata":{"model_slug":"gpt-5"},"content":{"parts":[""]}}}}',
+    'data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"Hello "}]}',
+    'data: {"v":"ChatGPT"}',
+    'data: [DONE]'
+  ].join("\n");
+  const gptEv = core.evaluateEvidence("https://chatgpt.com/backend-api/f/conversation", "text/event-stream", gptPatchSse);
+  assert.equal(gptEv.valid, true);
+  const gptExt = core.extractSseContent(gptPatchSse);
+  assert.equal(gptExt.model, "gpt-5");
+  assert.equal(gptExt.conversation_id, "conv_xyz");
+  assert.equal(gptExt.assistant_output, "Hello ChatGPT");
+
+  // Gemini Web StreamGenerate batchexecute protocol + f.req prompt extraction
+  const geminiInner = JSON.stringify([
+    null,
+    ["c_gem12345", "r_001"],
+    null,
+    null,
+    [["rc_1", ["Here are X search operators for AI roles."]]]
+  ]);
+  const geminiResp = ")]}'\n\n128\n" + JSON.stringify([["wrb.fr", null, geminiInner]]) + "\n";
+  const gemUrl = "https://gemini.google.com/_/BardChatUi/data/assistant.lamda.FrontendService/StreamGenerate?bl=boq";
+  const gemEv = core.evaluateEvidence(gemUrl, "application/json; charset=utf-8", geminiResp);
+  assert.equal(gemEv.valid, true);
+  assert.equal(gemEv.kind, "gemini_batchexecute");
+  const gemExt = core.extractGeminiContent(geminiResp);
+  assert.equal(gemExt.conversation_id, "c_gem12345");
+  assert.equal(gemExt.assistant_output, "Here are X search operators for AI roles.");
+
+  const gemReqBody = "f.req=" + encodeURIComponent(JSON.stringify([null, JSON.stringify([["整理 X 高级搜索指令"]])]));
+  assert.equal(core.extractGeminiPrompt(gemReqBody), "整理 X 高级搜索指令");
+
+  // Manifest must enable all_frames: true for split-screen iframe extensions (e.g. Ask-AI-Together)
+  const manifest = require("../extension/manifest.json");
+  assert.ok(manifest.content_scripts.every((cs) => cs.all_frames === true), "all_frames must be true");
+
   console.log("PASS testEvidenceDrivenNoiseFilterAndSseParser");
 }
 

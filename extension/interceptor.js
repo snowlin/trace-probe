@@ -1,12 +1,13 @@
 /**
- * MAIN world fetch wrapper using ReadableStream.tee() (PRD v1.4 F2.1 / F2.2).
+ * MAIN world fetch + read-only XHR observer (PRD v1.4 F2.1 / F2.2).
  *
- * Known limitations (documented transparently per PRD v1.4):
- * - Wraps window.fetch only (not XMLHttpRequest or EventSource).
- * - Guarantees single-tab fetch + SSE session aggregation only.
- * - WHATWG ReadableStream.tee() internal buffering is not strictly bounded if branch 2
- *   lags; therefore backpressure caps explicitly call reader.cancel() to release branch 2,
- *   and pagehide/beforeunload/AbortSignal cancel all active readers to prevent residue.
+ * Works both on standalone tabs AND inside split-screen iframe extensions
+ * (such as Ask-AI-Together) via manifest `all_frames: true`.
+ *
+ * - For fetch(): uses ReadableStream.tee() returning branch 1 immediately to host page,
+ *   and explicitly calls reader.cancel() on branch 2 when backpressure/abort/unload fires.
+ * - For XMLHttpRequest (used by Gemini Web StreamGenerate): attaches read-only progress/loadend
+ *   listeners without modifying or delaying XHR execution.
  */
 (function() {
   "use strict";
@@ -14,9 +15,8 @@
   window.__traceProbeInstalled = true;
 
   const core = window.__TraceProbeStreamCore;
-  if (!core || typeof window.fetch !== "function") return;
+  if (!core) return;
 
-  const nativeFetch = window.fetch.bind(window);
   const activeCancels = new Map();
   let turnCounter = 0;
 
@@ -32,10 +32,14 @@
   window.addEventListener("pagehide", function() { cancelAllActive("pagehide"); });
   window.addEventListener("beforeunload", function() { cancelAllActive("beforeunload"); });
 
-  function extractUserPromptFromInit(init) {
+  function extractUserPromptFromBody(body, urlStr) {
     try {
-      if (!init || !init.body || typeof init.body !== "string") return "";
-      const parsed = JSON.parse(init.body);
+      if (!body || typeof body !== "string") return "";
+      if (core.isGeminiStreamUrl(urlStr) || body.includes("f.req=")) {
+        const gPrompt = core.extractGeminiPrompt(body);
+        if (gPrompt) return gPrompt;
+      }
+      const parsed = JSON.parse(body);
       if (parsed && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
         const last = parsed.messages[parsed.messages.length - 1];
         if (last && last.content && Array.isArray(last.content.parts)) {
@@ -57,107 +61,207 @@
     } catch (_e) {}
   }
 
-  window.fetch = async function(input, init) {
-    const urlStr = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
-    const response = await nativeFetch(input, init);
+  function buildSessionId(sourceType, extractedConvId) {
+    if (extractedConvId) {
+      const cleanId = String(extractedConvId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      if (cleanId) return cleanId;
+    }
+    const pathSlug = (window.location.pathname || "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 48);
+    return pathSlug || (sourceType + "_frame");
+  }
 
-    try {
-      if (!urlStr || core.isNoiseUrl(urlStr)) {
-        postToBridge({ kind: "metric_noise" });
-        return response;
+  function emitEvaluatedResponse(meta) {
+    const evCheck = core.evaluateEvidence(meta.fullUrl, meta.contentType, meta.rawText);
+    if (!evCheck.valid) {
+      postToBridge({ kind: "metric_noise", degraded: Boolean(meta.degraded) });
+      return;
+    }
+
+    turnCounter += 1;
+    let extracted;
+    if (evCheck.kind === "gemini_batchexecute") {
+      extracted = core.extractGeminiContent(meta.rawText);
+    } else if (evCheck.kind === "sse") {
+      extracted = core.extractSseContent(meta.rawText);
+    } else {
+      extracted = { model: "", assistant_output: meta.rawText.slice(0, 65536), thinking: "", conversation_id: "" };
+    }
+
+    const sourceType = core.detectWebSource(meta.fullUrl, window.location.href);
+    const sessionId = buildSessionId(sourceType, extracted.conversation_id);
+    const title = (meta.userPrompt || "").split("\n")[0].trim().slice(0, 120)
+      || (document.title || "").slice(0, 120)
+      || sessionId;
+
+    postToBridge({
+      kind: "trace_event",
+      event: {
+        source_type: sourceType,
+        session_id: sessionId,
+        request_id: meta.reqId,
+        turn_index: turnCounter,
+        url: meta.fullUrl.slice(0, 1024),
+        title: title,
+        model: extracted.model || "",
+        user_input: meta.userPrompt || "",
+        assistant_output: extracted.assistant_output || "",
+        thinking: extracted.thinking || "",
+        ttft_ms: meta.ttftMs,
+        duration_ms: meta.durationMs,
+        chunk_count: meta.chunkCount,
+        degraded: Boolean(meta.degraded),
+        degraded_reason: meta.degradedReason || "",
+        started_at: meta.startedAtIso,
+        ended_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+        response_headers: meta.safeHeaders || {}
       }
-      const contentType = response.headers ? (response.headers.get("content-type") || "") : "";
-      const isCandidate = contentType.toLowerCase().includes("text/event-stream") ||
-        contentType.toLowerCase().includes("application/json");
-      if (!isCandidate || !response.body || typeof response.body.tee !== "function") {
-        postToBridge({ kind: "metric_noise" });
-        return response;
-      }
+    });
+  }
 
-      const branches = response.body.tee();
-      const pageBranch = branches[0];
-      const probeBranch = branches[1];
+  // 1. Wrap window.fetch
+  if (typeof window.fetch === "function") {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async function(input, init) {
+      const rawUrl = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
+      const fullUrl = core.resolveUrl(rawUrl, window.location.href);
+      const response = await nativeFetch(input, init);
 
-      const userPrompt = extractUserPromptFromInit(init);
-      const startedAtIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-      const safeHeaders = core.filterSafeHeaders(response.headers);
-      const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
-      const abortSignal = init && init.signal ? init.signal : null;
-
-      // Consume probe branch asynchronously in background microtask; NEVER block pageBranch!
-      Promise.resolve().then(async function() {
-        let onAbort = null;
-        const result = await core.consumeTeeBranchSafely(probeBranch, {
-          maxBytes: 512 * 1024,
-          maxDurationMs: 180000,
-          onActiveReader: function(reader, cancelFn) {
-            activeCancels.set(reader, cancelFn);
-            if (abortSignal) {
-              onAbort = function() { cancelFn("user_aborted"); };
-              if (abortSignal.aborted) {
-                cancelFn("user_aborted");
-              } else {
-                abortSignal.addEventListener("abort", onAbort, { once: true });
-              }
-            }
-          },
-          onReaderDone: function(reader) {
-            activeCancels.delete(reader);
-            if (abortSignal && onAbort) {
-              try { abortSignal.removeEventListener("abort", onAbort); } catch (_e) {}
-            }
-          }
-        });
-
-        const evCheck = core.evaluateEvidence(urlStr, contentType, result.rawText);
-        if (!evCheck.valid) {
-          postToBridge({
-            kind: "metric_noise",
-            degraded: result.degraded
-          });
-          return;
+      try {
+        if (!fullUrl || core.isNoiseUrl(fullUrl)) {
+          postToBridge({ kind: "metric_noise" });
+          return response;
+        }
+        const contentType = response.headers ? (response.headers.get("content-type") || "") : "";
+        const ctLower = contentType.toLowerCase();
+        const isCandidate = ctLower.includes("text/event-stream") ||
+          ctLower.includes("application/json") ||
+          core.isGeminiStreamUrl(fullUrl);
+        if (!isCandidate || !response.body || typeof response.body.tee !== "function") {
+          postToBridge({ kind: "metric_noise" });
+          return response;
         }
 
-        turnCounter += 1;
-        const extracted = evCheck.kind === "sse"
-          ? core.extractSseContent(result.rawText)
-          : { model: "", assistant_output: result.rawText.slice(0, 65536), thinking: "" };
+        const branches = response.body.tee();
+        const pageBranch = branches[0];
+        const probeBranch = branches[1];
 
-        const sessSlug = (window.location.pathname || "/").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "tab";
-        postToBridge({
-          kind: "trace_event",
-          event: {
-            source_type: core.detectWebSource(urlStr),
-            session_id: sessSlug,
-            request_id: reqId,
-            turn_index: turnCounter,
-            url: urlStr.slice(0, 1024),
-            title: (document.title || "").slice(0, 120),
-            model: extracted.model,
-            user_input: userPrompt,
-            assistant_output: extracted.assistant_output,
-            thinking: extracted.thinking,
-            ttft_ms: result.ttftMs,
-            duration_ms: result.durationMs,
-            chunk_count: result.chunkCount,
+        const userPrompt = extractUserPromptFromBody(init && init.body, fullUrl);
+        const startedAtIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+        const safeHeaders = core.filterSafeHeaders(response.headers);
+        const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+        const abortSignal = init && init.signal ? init.signal : null;
+
+        Promise.resolve().then(async function() {
+          let onAbort = null;
+          const result = await core.consumeTeeBranchSafely(probeBranch, {
+            maxBytes: 512 * 1024,
+            maxDurationMs: 180000,
+            onActiveReader: function(reader, cancelFn) {
+              activeCancels.set(reader, cancelFn);
+              if (abortSignal) {
+                onAbort = function() { cancelFn("user_aborted"); };
+                if (abortSignal.aborted) {
+                  cancelFn("user_aborted");
+                } else {
+                  abortSignal.addEventListener("abort", onAbort, { once: true });
+                }
+              }
+            },
+            onReaderDone: function(reader) {
+              activeCancels.delete(reader);
+              if (abortSignal && onAbort) {
+                try { abortSignal.removeEventListener("abort", onAbort); } catch (_e) {}
+              }
+            }
+          });
+
+          emitEvaluatedResponse({
+            fullUrl: fullUrl,
+            contentType: contentType,
+            rawText: result.rawText,
+            userPrompt: userPrompt,
+            reqId: reqId,
+            ttftMs: result.ttftMs,
+            durationMs: result.durationMs,
+            chunkCount: result.chunkCount,
             degraded: result.degraded,
-            degraded_reason: result.degradedReason,
-            started_at: startedAtIso,
-            ended_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-            response_headers: safeHeaders
-          }
-        });
-      }).catch(function() {
-        // Strict error isolation: never leak to host page
-      });
+            degradedReason: result.degradedReason,
+            startedAtIso: startedAtIso,
+            safeHeaders: safeHeaders
+          });
+        }).catch(function() {});
 
-      return new Response(pageBranch, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers
-      });
-    } catch (_e) {
-      return response;
-    }
-  };
+        return new Response(pageBranch, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers
+        });
+      } catch (_e) {
+        return response;
+      }
+    };
+  }
+
+  // 2. Read-only XMLHttpRequest observer (for Gemini Web StreamGenerate / Closure XhrIo)
+  if (typeof XMLHttpRequest !== "undefined" && XMLHttpRequest.prototype) {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.open = function(method, url) {
+      try {
+        this.__tp_url = core.resolveUrl(String(url || ""), window.location.href);
+        this.__tp_method = String(method || "GET").toUpperCase();
+      } catch (_e) {}
+      return origOpen.apply(this, arguments);
+    };
+
+    XMLHttpRequest.prototype.send = function(body) {
+      try {
+        const fullUrl = this.__tp_url || "";
+        if (fullUrl && !core.isNoiseUrl(fullUrl) && (this.__tp_method === "POST" || core.isGeminiStreamUrl(fullUrl))) {
+          const startedMs = Date.now();
+          const startedAtIso = new Date(startedMs).toISOString().replace(/\.\d{3}Z$/, "Z");
+          const userPrompt = extractUserPromptFromBody(typeof body === "string" ? body : "", fullUrl);
+          const reqId = "xhr_" + startedMs + "_" + Math.random().toString(36).slice(2, 8);
+          let ttftMs = null;
+          let chunkCount = 0;
+
+          this.addEventListener("progress", function() {
+            try {
+              chunkCount += 1;
+              if (ttftMs === null && this.responseText && this.responseText.length > 0) {
+                ttftMs = Math.max(0, Date.now() - startedMs);
+              }
+            } catch (_e) {}
+          });
+
+          this.addEventListener("loadend", function() {
+            try {
+              const ct = this.getResponseHeader ? (this.getResponseHeader("content-type") || "") : "";
+              const rawText = typeof this.responseText === "string" ? this.responseText : "";
+              const capped = rawText.length > 512 * 1024;
+              emitEvaluatedResponse({
+                fullUrl: fullUrl,
+                contentType: ct,
+                rawText: capped ? rawText.slice(0, 512 * 1024) : rawText,
+                userPrompt: userPrompt,
+                reqId: reqId,
+                ttftMs: ttftMs,
+                durationMs: Math.max(0, Date.now() - startedMs),
+                chunkCount: Math.max(1, chunkCount),
+                degraded: capped,
+                degradedReason: capped ? "xhr_max_bytes_capped" : "",
+                startedAtIso: startedAtIso,
+                safeHeaders: ct ? { "content-type": ct } : {}
+              });
+            } catch (_e) {}
+          });
+        }
+      } catch (_e) {}
+      return origSend.apply(this, arguments);
+    };
+  }
 })();
