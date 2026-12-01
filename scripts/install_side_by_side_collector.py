@@ -16,32 +16,26 @@ def install(destination: Path, trace_id: str) -> None:
     if manifest.get("name") != "Side-by-Side AI":
         raise ValueError("Expected the Side-by-Side AI extension directory")
 
-    declarations = []
-    sources = {}
-    gate = (
-        "  const ancestors = location.ancestorOrigins;\n"
-        "  if (!ancestors.length || !"
-        + json.dumps(["chrome-extension://" + site_id for site_id in side_ids])
-        + ".includes(ancestors[ancestors.length - 1])) return;\n"
-    )
-    for script in trace_manifest["content_scripts"]:
-        declaration = {**script, "js": [f"{BUNDLE}/{name}" for name in script["js"]]}
-        declarations.append(declaration)
-        for name in script["js"]:
-            source = (EXTENSION / name).read_text()
-            if name == "bridge.js":
-                source = source.replace("chrome.runtime.sendMessage({", f"chrome.runtime.sendMessage({json.dumps(trace_id)}, {{")
-            sources[name] = '(function() {\n  "use strict";\n' + gate + source + "\n})();\n"
+    observer = Path(__file__).with_name("side_by_side_reply_observer.js").read_text()
+    observer = observer.replace("ALLOWED_PARENT_ORIGINS", json.dumps([
+        "chrome-extension://" + site_id for site_id in side_ids
+    ])).replace("TRACE_EXTENSION_ID", json.dumps(trace_id))
+    declaration = {
+        "matches": trace_manifest["content_scripts"][0]["matches"],
+        "js": [f"{BUNDLE}/reply_observer.js"],
+        "run_at": "document_idle",
+        "all_frames": True,
+        "world": "ISOLATED",
+    }
 
     old_declarations = manifest.get("content_scripts", [])
     manifest["content_scripts"] = [
         entry for entry in old_declarations
         if not any(name.startswith(BUNDLE + "/") for name in entry.get("js", []))
-    ] + declarations
+    ] + [declaration]
     bundle_path = destination / BUNDLE
     bundle_path.mkdir(exist_ok=True)
-    for name, source in sources.items():
-        (bundle_path / name).write_text(source)
+    (bundle_path / "reply_observer.js").write_text(observer)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
 
 
