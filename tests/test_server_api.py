@@ -169,6 +169,50 @@ class TestServerApiInProcess(unittest.TestCase):
         st, _, list_body = _dispatch(self.app, "GET", "/api/sessions")
         self.assertEqual(json.loads(list_body)["sessions"], [])
 
+    def test_overview_includes_scan_error_session_and_stale_sessions(self) -> None:
+        conn = self.storage._connect()
+        try:
+            sess = conn.execute("SELECT session_id, title, source_file FROM sessions LIMIT 1").fetchone()
+            self.assertIsNotNone(sess)
+            conn.execute(
+                """
+                INSERT INTO scan_errors (source_file, adapter_type, byte_offset, line_number, error_type, message, created_at)
+                VALUES (?, 'local_agy', 120, 4, 'json_decode_error', 'bad json line', '2026-11-30T06:00:00Z')
+                """,
+                (sess["source_file"],),
+            )
+            conn.execute(
+                """
+                INSERT INTO scan_errors (source_file, adapter_type, byte_offset, line_number, error_type, message, created_at)
+                VALUES ('/nonexistent/orphan.jsonl', 'local_agy', 0, 1, 'json_decode_error', 'orphan error', '2026-11-30T06:01:00Z')
+                """
+            )
+            conn.execute(
+                "UPDATE sessions SET evidence_status = 'stale_source' WHERE session_id = ?",
+                (sess["session_id"],),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        st, _, body = _dispatch(self.app, "GET", "/api/overview")
+        self.assertEqual(st, 200)
+        overview = json.loads(body)
+        self.assertEqual(overview["runtime_metrics"]["scan_error_count"], 2)
+        self.assertEqual(overview["runtime_metrics"]["stale_session_count"], 1)
+
+        errors = overview["recent_scan_errors"]
+        self.assertEqual(len(errors), 2)
+        orphan = next(e for e in errors if e["source_file"] == "/nonexistent/orphan.jsonl")
+        linked = next(e for e in errors if e["source_file"] == sess["source_file"])
+        self.assertIsNone(orphan["session_id"])
+        self.assertEqual(linked["session_id"], sess["session_id"])
+        self.assertEqual(linked["session_title"], sess["title"])
+
+        stale = overview["stale_sessions"]
+        self.assertEqual(len(stale), 1)
+        self.assertEqual(stale[0]["session_id"], sess["session_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1022,7 +1022,35 @@ class TraceStorage:
             recent_errors = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM scan_errors ORDER BY id DESC LIMIT 20"
+                    """
+                    SELECT
+                        e.*,
+                        (
+                            SELECT s.session_id FROM sessions s
+                            WHERE s.source_file = e.source_file
+                            ORDER BY s.updated_at DESC LIMIT 1
+                        ) AS session_id,
+                        (
+                            SELECT s.title FROM sessions s
+                            WHERE s.source_file = e.source_file
+                            ORDER BY s.updated_at DESC LIMIT 1
+                        ) AS session_title
+                    FROM scan_errors e
+                    ORDER BY e.id DESC LIMIT 20
+                    """
+                ).fetchall()
+            ]
+            stale_sessions = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT session_id, title, source_type, source_file, updated_at
+                    FROM sessions
+                    WHERE evidence_status = ?
+                    ORDER BY updated_at DESC
+                    LIMIT 20
+                    """,
+                    (EvidenceStatus.STALE_SOURCE,),
                 ).fetchall()
             ]
             web_row = conn.execute("SELECT * FROM web_runtime_metrics WHERE id = 1").fetchone()
@@ -1080,6 +1108,7 @@ class TraceStorage:
                 ),
             },
             "recent_scan_errors": recent_errors,
+            "stale_sessions": stale_sessions,
         }
 
     # --- Web Real-Time Ingestion Writes (PRD v1.4 F1.7) ---
