@@ -1617,8 +1617,23 @@
       });
       currentTurnsCache = newestTurns;
       const callCounter = { seq: 0 };
-      newestTurns.forEach(function(turn) {
-        wfCard.appendChild(renderTurnCallChain(turn, fields, callCounter));
+      const turnCards = newestTurns.map(function(turn) {
+        return renderTurnCallChain(turn, fields, callCounter);
+      });
+      turnCards.forEach(function(card, index) {
+        if (s.source_type === "web_gemini") {
+          const previousCard = turnCards[index + 1];
+          const context = el("div", "turn-head muted", "请求附带的历史消息：采集记录无法确认。");
+          if (previousCard) {
+            const previous = el("button", "sm", "查看上一条已采集轮次");
+            previous.addEventListener("click", function() {
+              previousCard.scrollIntoView({ block: "start" });
+            });
+            context.appendChild(previous);
+          }
+          card.querySelector(".turn-head").after(context);
+        }
+        wfCard.appendChild(card);
       });
       pane.appendChild(wfCard);
       if (document.getElementById("floating-chain-win").classList.contains("open")) {
