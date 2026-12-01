@@ -151,10 +151,36 @@ def export_session_html(
     );
   }}
 
-  function confBadge(conf) {{
+  const CONTENT_CAP_FIELDS = {{
+    user_input: true, assistant_output: true, tool_calls: true,
+    tool_results: true, thinking: true, model_input_full: true, server_internal_chain: true
+  }};
+  const CAP_FIELD_LABELS = {{
+    user_input: "用户输入内容 (user_input)",
+    assistant_output: "助手输出内容 (assistant_output)",
+    tool_calls: "工具调用入参 (tool_calls)",
+    tool_results: "工具返回结果 (tool_results)",
+    thinking: "思考过程 (thinking)",
+    model_input_full: "完整模型输入上下文 (model_input_full)",
+    input_tokens: "输入 Token 用量 (input_tokens)",
+    cache_read_tokens: "缓存命中 Token (cache_read_tokens)",
+    output_tokens: "输出 Token 用量 (output_tokens)",
+    cache_hit_ratio: "缓存命中率 (cache_hit_ratio)",
+    ttft_ms: "首字响应延迟 (ttft_ms)",
+    duration_ms: "步骤耗时 (duration_ms)",
+    server_internal_chain: "服务端内部调用链 (server_internal_chain)"
+  }};
+
+  function confBadge(conf, isContentField) {{
     const c = conf || "unavailable";
-    const label = c === "measured" ? "实测 measured" : (c === "estimated" ? "估算 estimated" : "数据源未提供");
-    return el("span", "badge b-" + c, label);
+    const label = c === "measured"
+      ? (isContentField ? "完整记录" : "原始精确值")
+      : (c === "estimated" ? "推算估算值" : "数据源未提供");
+    const node = el("span", "badge b-" + c, label);
+    node.title = c === "measured"
+      ? "直接取自数据源原始记录，未经推算估算（契约级别: measured）"
+      : (c === "estimated" ? "按字节或时间戳间接推算，存在已知误差（契约级别: estimated）" : "当前数据源未记录该项（契约级别: unavailable）");
+    return node;
   }}
 
   // Banner (F4.1)
@@ -182,7 +208,7 @@ def export_session_html(
     ["累计缓存命中 Token", fmtVal(session.total_cached_tokens, fields.cache_read_tokens)],
     ["累计输出 Token", fmtVal(session.total_output_tokens, fields.output_tokens)],
     ["整体缓存命中率", session.cache_hit_ratio !== null && session.cache_hit_ratio !== undefined ? (session.cache_hit_ratio * 100).toFixed(1) + "%" : "数据源未提供"],
-    ["原始证据状态", session.evidence_status === "stale_source" ? "原始证据可能已不可核验" : "可核验 (valid)"]
+    ["原始证据状态", session.evidence_status === "stale_source" ? "原始证据可能已不可核验" : "可核验"]
   ];
   kpis.forEach(function(item) {{
     const box = el("div", "kpi");
@@ -198,14 +224,14 @@ def export_session_html(
   capCard.appendChild(el("h2", "", "数据源能力边界 (F3.0)"));
   const capTable = el("table");
   const capHead = el("tr");
-  capHead.appendChild(el("th", "", "字段"));
-  capHead.appendChild(el("th", "", "可信度级别"));
+  capHead.appendChild(el("th", "", "计量/信息字段"));
+  capHead.appendChild(el("th", "", "数据来源口径"));
   capTable.appendChild(capHead);
   Object.keys(fields).forEach(function(k) {{
     const tr = el("tr");
-    tr.appendChild(el("td", "", k));
+    tr.appendChild(el("td", "", CAP_FIELD_LABELS[k] || k));
     const td = el("td");
-    td.appendChild(confBadge(fields[k]));
+    td.appendChild(confBadge(fields[k], Boolean(CONTENT_CAP_FIELDS[k])));
     tr.appendChild(td);
     capTable.appendChild(tr);
   }});
@@ -228,11 +254,11 @@ def export_session_html(
 
   // Top Materials (F3.3)
   const topCard = el("div", "card");
-  topCard.appendChild(el("h2", "", "原始材料体积 Top N (measured 字节数)"));
+  topCard.appendChild(el("h2", "", "原始材料体积 Top N（按实际可见字节数降序）"));
   topCard.appendChild(el("div", "muted", analysis.top_materials_disclaimer || ""));
   const tTable = el("table");
   const tHead = el("tr");
-  ["名称", "Turn/Step", "可见字节数 (实测)", "完整度", "辅助 Token 估算"].forEach(function(h) {{
+  ["名称", "Turn/Step", "可见字节数（精确）", "完整度", "辅助 Token 估算"].forEach(function(h) {{
     tHead.appendChild(el("th", "", h));
   }});
   tTable.appendChild(tHead);
