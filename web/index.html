@@ -1607,12 +1607,17 @@
       legend.appendChild(el("span", "chain-chip c-model", "模型调用"));
       legend.appendChild(el("span", "chain-chip c-tool", "工具调用 → 返回"));
       legend.appendChild(el("span", "chain-chip c-assistant", "模型回复"));
-      legend.appendChild(el("span", "", "从上到下为执行时序，框内缩进项为该次模型调用直接产出的工具与回复"));
+      legend.appendChild(el("span", "", "最新轮次在上，轮内按执行顺序展示，缩进项为该次模型调用直接产出的工具与回复"));
       wfCard.appendChild(legend);
 
-      currentTurnsCache = turns;
+      const newestTurns = turns.slice().sort(function(a, b) {
+        const aTime = Date.parse(a.created_at) || 0;
+        const bTime = Date.parse(b.created_at) || 0;
+        return bTime - aTime || b.turn_index - a.turn_index;
+      });
+      currentTurnsCache = newestTurns;
       const callCounter = { seq: 0 };
-      turns.forEach(function(turn) {
+      newestTurns.forEach(function(turn) {
         wfCard.appendChild(renderTurnCallChain(turn, fields, callCounter));
       });
       pane.appendChild(wfCard);
